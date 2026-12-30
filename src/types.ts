@@ -184,6 +184,8 @@ export interface HudSnapshot {
   } | null;
   fpsEstimate: number;
   disguiseActive: boolean;
+  muted: boolean;
+  assetProgress: { loaded: number; total: number };
 }
 
 export interface WorldInteractableState {

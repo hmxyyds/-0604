@@ -7,13 +7,14 @@ import type {
   HudPrompt,
   HudSnapshot,
   MinimapEntity,
-  ObjectiveStatus,
   QualityTier,
   SaveData,
   WantedLevel,
   WorldInteractableState,
 } from '../types.ts';
+import { getAssetLoadProgress } from './assets.ts';
 import { SoundEngine } from './audio.ts';
+import { FollowCameraController } from './camera.ts';
 import { CHAPTER_MAP, ENDINGS } from './chapters.ts';
 import {
   APC_STOP_POINTS,
@@ -29,6 +30,7 @@ import {
   TANK_PATROL_WAYPOINTS,
   WANTED_CONSTANTS,
 } from './constants.ts';
+import { disposeProceduralTree } from './disposal.ts';
 import {
   type BicycleRig,
   type GltfApcController,
@@ -41,6 +43,7 @@ import {
   upgradeHumanWithGlb,
   upgradeTankWithGlb,
 } from './glbRigs.ts';
+import { buildChapterObjectives, computeChapterGuidance } from './guidance.ts';
 import { HapticsEngine } from './haptics.ts';
 import { InputManager } from './input.ts';
 import {
@@ -185,6 +188,7 @@ export class GameEngine {
   private shakeIntensity = 0;
   private spawnGraceTimer = 0;
   private waypointArrow: THREE.Mesh;
+  private sceneGeneration = 0;
 
   // Vault state
   private vaultTimer = 0;
@@ -193,10 +197,11 @@ export class GameEngine {
   private vaultEndX = 0;
   private vaultEndZ = 0;
 
-  // Camera orbit state
-  private camYaw = Math.PI;
-  private camPitch = 0.42;
-  private camDistance = 9.4;
+  // Camera orbit controller
+  private followCam = new FollowCameraController();
+  private pendingLookX = 0;
+  private pendingLookY = 0;
+  private pendingZoom = 0;
 
   // Mission & world dynamic states
   private momentum = 0;
@@ -417,6 +422,20 @@ export class GameEngine {
   };
 
   private clearDynamicEntities(): void {
+    this.sceneGeneration++;
+    for (const g of this.gasClouds) {
+      disposeProceduralTree(g.group);
+    }
+    for (const b of this.debrisBursts) {
+      disposeProceduralTree(b.group);
+    }
+    for (const tk of this.tanks) {
+      if (tk.activeWarning) {
+        disposeProceduralTree(tk.activeWarning.mesh);
+        disposeProceduralTree(tk.activeWarning.ring);
+        tk.activeWarning = null;
+      }
+    }
     this.guards = [];
     this.apcs = [];
     this.tanks = [];
@@ -428,6 +447,7 @@ export class GameEngine {
       this.entityLayer.remove(this.entityLayer.children[0]);
     }
     for (const f of this.flameObjects) {
+      disposeProceduralTree(f);
       this.world.root.remove(f);
     }
     this.flameObjects = [];
@@ -445,15 +465,20 @@ export class GameEngine {
     this.playerX = def.playerSpawn.x;
     this.playerZ = def.playerSpawn.z;
     this.playerYaw = def.playerYaw;
-    this.camYaw = def.playerYaw;
-    this.camPitch = 0.42;
+    this.followCam.reset(def.playerYaw, 0.42, 9.4);
+    this.pendingLookX = 0;
+    this.pendingLookY = 0;
+    this.pendingZoom = 0;
+    this.bikeLean = 0;
     this.playerSpeed = 0;
     this.playerRig.group.position.set(this.playerX, 0, this.playerZ);
     this.playerRig.group.rotation.y = this.playerYaw;
+    this.playerRig.group.rotation.z = 0;
     this.playerRig.shirtMat.color.setHex(0xd9d4c7);
     this.playerRig.carryPack.visible = false;
     this.mountedBikeId = null;
     this.prevInteractHeld = false;
+    this.world.updateShadowFocus(this.playerX, this.playerZ);
 
     this.hp = PLAYER_CONSTANTS.maxHp;
     this.stamina = PLAYER_CONSTANTS.maxStamina;
@@ -535,6 +560,7 @@ export class GameEngine {
     route: Array<{ x: number; z: number }>,
     idx: number,
   ): void {
+    const gen = this.sceneGeneration;
     const start = route[idx % route.length];
     const rig = createHumanRig(role, this.textures.contactShadow);
     rig.group.position.set(start.x, 0, start.z);
@@ -556,11 +582,12 @@ export class GameEngine {
     };
     this.guards.push(agent);
     void upgradeHumanWithGlb(rig, role).then((ctrl) => {
-      if (ctrl && !this.disposed) agent.gltfCtrl = ctrl;
+      if (ctrl && !this.disposed && gen === this.sceneGeneration) agent.gltfCtrl = ctrl;
     });
   }
 
   private spawnApc(x: number, z: number, targetX: number, targetZ: number, idx: number): void {
+    const gen = this.sceneGeneration;
     const rig = createApcRig(this.textures);
     rig.group.position.set(x, 0, z);
     this.entityLayer.add(rig.group);
@@ -577,11 +604,12 @@ export class GameEngine {
     };
     this.apcs.push(agent);
     void upgradeApcWithGlb(rig).then((ctrl) => {
-      if (ctrl && !this.disposed) agent.gltfCtrl = ctrl;
+      if (ctrl && !this.disposed && gen === this.sceneGeneration) agent.gltfCtrl = ctrl;
     });
   }
 
   private spawnTank(x: number, z: number, idx: number): void {
+    const gen = this.sceneGeneration;
     const rig = createTankRig(this.textures);
     rig.group.position.set(x, 0, z);
     const yaw = x < 0 ? -Math.PI / 2 : Math.PI / 2;
@@ -601,7 +629,7 @@ export class GameEngine {
     };
     this.tanks.push(agent);
     void upgradeTankWithGlb(rig).then((ctrl) => {
-      if (ctrl && !this.disposed) agent.gltfCtrl = ctrl;
+      if (ctrl && !this.disposed && gen === this.sceneGeneration) agent.gltfCtrl = ctrl;
     });
   }
 
@@ -728,6 +756,7 @@ export class GameEngine {
     let bestDist = Infinity;
     for (const st of this.interactStates) {
       if (st.completed) continue;
+      if (st.def.kind === 'burn_barricade' && this.crushedBarricadeIds.has('bar-5')) continue;
       if (st.def.kind === 'supply_drop' && !this.carryingSupply) continue;
       if (st.def.kind === 'supply_pickup' && this.carryingSupply) continue;
       if (st.def.kind === 'exit_gate' && !this.canExitChapter()) continue;
@@ -758,9 +787,9 @@ export class GameEngine {
     }
 
     const inp = this.input.poll();
-    this.camYaw -= inp.lookDeltaX;
-    this.camPitch = Math.max(0.16, Math.min(1.04, this.camPitch + inp.lookDeltaY));
-    this.camDistance = Math.max(6.2, Math.min(14.5, this.camDistance + inp.zoomDelta));
+    this.pendingLookX += inp.lookDeltaX;
+    this.pendingLookY += inp.lookDeltaY;
+    this.pendingZoom += inp.zoomDelta;
 
     const colliders = this.getSolidColliders();
     const interactJustPressed = inp.interactHeld && !this.prevInteractHeld;
@@ -869,10 +898,10 @@ export class GameEngine {
       }
 
       // Camera-relative ground movement (on foot or riding bicycle)
-      const forwardX = -Math.sin(this.camYaw);
-      const forwardZ = -Math.cos(this.camYaw);
-      const rightX = Math.cos(this.camYaw);
-      const rightZ = -Math.sin(this.camYaw);
+      const forwardX = -Math.sin(this.followCam.yaw);
+      const forwardZ = -Math.cos(this.followCam.yaw);
+      const rightX = Math.cos(this.followCam.yaw);
+      const rightZ = -Math.sin(this.followCam.yaw);
       let wishX = forwardX * inp.moveY + rightX * inp.moveX;
       let wishZ = forwardZ * inp.moveY + rightZ * inp.moveX;
       const wishMag = Math.hypot(wishX, wishZ);
@@ -1040,6 +1069,7 @@ export class GameEngine {
       if (nearestTankDist === null || d < nearestTankDist) nearestTankDist = d;
     }
     this.sound.updateTankRumble(nearestTankDist, true);
+    this.world.updateShadowFocus(this.playerX, this.playerZ);
   }
 
   private handleWantedEscalation(level: WantedLevel): void {
@@ -1087,6 +1117,7 @@ export class GameEngine {
     for (const st of this.interactStates) {
       if (st.cooldown > 0) st.cooldown = Math.max(0, st.cooldown - dt);
       if (st.completed) continue;
+      if (st.def.kind === 'burn_barricade' && this.crushedBarricadeIds.has('bar-5')) continue;
       if (st.def.kind === 'supply_drop' && !this.carryingSupply) continue;
       if (st.def.kind === 'supply_pickup' && this.carryingSupply) continue;
       if (st.def.kind === 'exit_gate' && !this.canExitChapter()) continue;
@@ -1409,6 +1440,9 @@ export class GameEngine {
           this.crushedBarricadeIds.add(bar.id);
           const mesh = this.world.barricadeMeshes.get(bar.id);
           if (mesh) mesh.visible = false;
+          if (bar.id === 'bar-5' && !this.barricadeBurned && this.chapter.id === 'chapter-2') {
+            this.showBanner('北口路障已被坦克碾毁', 2.4);
+          }
           this.spawnDebris(bcx, bcz);
           this.sound.playImpact(true, true);
           this.haptics.heavyImpact();
@@ -1459,6 +1493,8 @@ export class GameEngine {
           if (!inUnderpass && hitDist <= tk.activeWarning.radius) {
             this.applyPlayerDamage(ENEMY_CONSTANTS.tankBlastDamage, true);
           }
+          disposeProceduralTree(tk.activeWarning.mesh);
+          disposeProceduralTree(tk.activeWarning.ring);
           this.entityLayer.remove(tk.activeWarning.mesh, tk.activeWarning.ring);
           tk.activeWarning = null;
         }
@@ -1530,6 +1566,7 @@ export class GameEngine {
       const shouldShow =
         !st.completed &&
         st.cooldown <= 0 &&
+        !(st.def.kind === 'burn_barricade' && this.crushedBarricadeIds.has('bar-5')) &&
         !(st.def.kind === 'supply_drop' && !this.carryingSupply) &&
         !(st.def.kind === 'supply_pickup' && this.carryingSupply) &&
         !(st.def.kind === 'exit_gate' && !this.canExitChapter());
@@ -1552,6 +1589,7 @@ export class GameEngine {
       g.age += dt;
       g.group.rotation.y += dt * 0.18;
       if (g.age >= g.maxAge) {
+        disposeProceduralTree(g.group);
         this.entityLayer.remove(g.group);
         this.gasClouds.splice(i, 1);
       }
@@ -1573,54 +1611,37 @@ export class GameEngine {
         }
       });
       if (b.age > 2.2) {
+        disposeProceduralTree(b.group);
         this.entityLayer.remove(b.group);
         this.debrisBursts.splice(i, 1);
       }
     }
   }
 
-  private updateFollowCamera(_dt: number): void {
-    const focusX = this.playerX;
+  private updateFollowCamera(dt: number): void {
     const focusY = 1.65 + getGroundHeight(this.playerX, this.playerZ);
-    const focusZ = this.playerZ;
-
-    let dist = this.camDistance;
-    const offsetX = Math.sin(this.camYaw) * Math.cos(this.camPitch);
-    const offsetY = Math.sin(this.camPitch);
-    const offsetZ = Math.cos(this.camYaw) * Math.cos(this.camPitch);
-
-    // Pull camera inward smoothly if it would clip into a solid wall/building, tank, APC, or central flagpole
-    for (let step = 0.22; step <= 1.0; step += 0.12) {
-      const tx = focusX + offsetX * dist * step;
-      const tz = focusZ + offsetZ * dist * step;
-      const blockedWall = STATIC_COLLIDERS.some(
-        (b) =>
-          !b.tankOnly &&
-          b.blocksSight &&
-          tx >= b.minX - 0.35 &&
-          tx <= b.maxX + 0.35 &&
-          tz >= b.minZ - 0.35 &&
-          tz <= b.maxZ + 0.35,
-      );
-      const blockedVehicle =
-        this.tanks.some((tk) => distance2D(tx, tz, tk.x, tk.z) < 2.9) ||
-        this.apcs.some((a) => distance2D(tx, tz, a.x, a.z) < 2.5);
-      const blockedPole = distance2D(tx, tz, 0, -8.5) < 0.95;
-      if (blockedWall || blockedVehicle || blockedPole) {
-        dist = Math.max(2.6, dist * Math.max(0.24, step - 0.12));
-        break;
-      }
-    }
-
-    const shakeX = (Math.random() - 0.5) * this.shakeIntensity * 0.45;
-    const shakeY = (Math.random() - 0.5) * this.shakeIntensity * 0.32;
-
-    this.camera.position.set(
-      focusX + offsetX * dist + shakeX,
-      Math.max(1.2, focusY + offsetY * dist + shakeY),
-      focusZ + offsetZ * dist,
-    );
-    this.camera.lookAt(focusX, focusY, focusZ);
+    const lookX = this.pendingLookX;
+    const lookY = this.pendingLookY;
+    const zoom = this.pendingZoom;
+    this.pendingLookX = 0;
+    this.pendingLookY = 0;
+    this.pendingZoom = 0;
+    this.followCam.update(this.camera, {
+      dt,
+      focusX: this.playerX,
+      focusY,
+      focusZ: this.playerZ,
+      moveSpeed: this.playerSpeed,
+      playerYaw: this.playerYaw,
+      ridingBike: this.mountedBikeId !== null,
+      lookDeltaX: lookX,
+      lookDeltaY: lookY,
+      zoomDelta: zoom,
+      shakeIntensity: this.shakeIntensity,
+      staticColliders: STATIC_COLLIDERS,
+      tanks: this.tanks,
+      apcs: this.apcs,
+    });
   }
 
   private finishChapter(ending: EndingType, completed: boolean): void {
@@ -1651,63 +1672,22 @@ export class GameEngine {
     this.pushHud(true);
   }
 
-  private buildObjectives(): ObjectiveStatus[] {
-    if (this.chapter.id === 'chapter-1') {
-      return [
-        {
-          id: 'obj-poster',
-          label: '在北侧红墙张贴大字报',
-          done: this.postersDone >= 2,
-          progressText: `${this.postersDone}/2`,
-        },
-        {
-          id: 'obj-momentum',
-          label: '积累声势值（可去纪念碑演讲）',
-          done: this.momentum >= this.chapter.targetMomentum,
-          progressText: `${Math.round(this.momentum)}/${this.chapter.targetMomentum}`,
-        },
-        {
-          id: 'obj-exit',
-          label: '前往西侧地下通道低调撤离',
-          done: false,
-        },
-      ];
-    }
-    if (this.chapter.id === 'chapter-2') {
-      return [
-        {
-          id: 'obj-supply',
-          label: '护送胡同补给物资至学生营地',
-          done: this.suppliesDelivered >= 2,
-          progressText: `${this.suppliesDelivered}/2`,
-        },
-        {
-          id: 'obj-radical',
-          label: '（可选）点燃广场北口路障',
-          done: this.barricadeBurned,
-          progressText: this.barricadeBurned ? '已点燃' : '高危 +2★',
-        },
-        {
-          id: 'obj-exit',
-          label: '物资送达后前往西侧地下通道撤离',
-          done: false,
-        },
-      ];
-    }
-    return [
-      {
-        id: 'obj-survive',
-        label: '坚持至封锁倒计时结束',
-        done: this.survivalRemaining === 0,
-        progressText: this.survivalRemaining === 0 ? '已完成' : '进行中',
-      },
-      {
-        id: 'obj-momentum',
-        label: '尽可能保留或提升声势值',
-        done: this.momentum >= this.chapter.targetMomentum,
-        progressText: `${Math.round(this.momentum)}/${this.chapter.targetMomentum}`,
-      },
-    ];
+  private getGuidanceContext() {
+    return {
+      chapter: this.chapter,
+      playerX: this.playerX,
+      playerZ: this.playerZ,
+      postersDone: this.postersDone,
+      suppliesDelivered: this.suppliesDelivered,
+      carryingSupply: this.carryingSupply,
+      mountedBike: this.mountedBikeId !== null,
+      barricadeBurned: this.barricadeBurned,
+      bar5Crushed: this.crushedBarricadeIds.has('bar-5'),
+      momentum: this.momentum,
+      wantedLevel: this.wanted.level,
+      survivalRemaining: this.survivalRemaining,
+      interactStates: this.interactStates,
+    };
   }
 
   private buildPrompt(): HudPrompt | null {
@@ -1756,6 +1736,7 @@ export class GameEngine {
     }
     for (const st of this.interactStates) {
       if (st.completed) continue;
+      if (st.def.kind === 'burn_barricade' && this.crushedBarricadeIds.has('bar-5')) continue;
       if (st.def.kind === 'jacket_swap') items.push({ x: st.def.x, z: st.def.z, kind: 'jacket' });
       else if (
         !(st.def.kind === 'supply_drop' && !this.carryingSupply) &&
@@ -1779,102 +1760,6 @@ export class GameEngine {
     return items;
   }
 
-  private computeGuidance(): {
-    tutorialHint: { step: string; text: string } | null;
-    waypoint: { x: number; z: number; label: string; distance: number } | null;
-  } {
-    const mkWp = (x: number, z: number, label: string) => ({
-      x,
-      z,
-      label,
-      distance: Math.max(0, Math.round(distance2D(this.playerX, this.playerZ, x, z))),
-    });
-
-    if (this.chapter.id === 'chapter-1') {
-      const pendingPoster = this.interactStates.find((s) => s.def.kind === 'poster' && !s.completed);
-      if (pendingPoster) {
-        return {
-          tutorialHint: {
-            step: `引导 ${this.postersDone + 1}/3`,
-            text: '跟随脚下金色箭头前往北侧红墙公告栏，靠近后长按 E / 互动键张贴大字报；注意避开岗哨视线。',
-          },
-          waypoint: mkWp(pendingPoster.def.x, pendingPoster.def.z, pendingPoster.def.label),
-        };
-      }
-      if (this.momentum < this.chapter.targetMomentum) {
-        return {
-          tutorialHint: {
-            step: '引导 2/3',
-            text: '大字报已贴完！前往广场中央纪念碑北侧台阶，长按 E 读稿演讲攒满声势值（达到 100）。',
-          },
-          waypoint: mkWp(0, 9.2, '纪念碑演讲台'),
-        };
-      }
-      return {
-        tutorialHint: {
-          step: '引导 3/3',
-          text: '目标全部达成！跟随箭头退往西南角地下通道，长按 E 低调撤离即可通关并解锁下一关。',
-        },
-        waypoint: mkWp(-31, 33, '西侧地下通道撤离口'),
-      };
-    }
-
-    if (this.chapter.id === 'chapter-2') {
-      if (this.carryingSupply) {
-        return {
-          tutorialHint: {
-            step: '护送中',
-            text: this.mountedBikeId
-              ? '物资已装在自行车后座！高速穿行避开瓦斯与警棍兵，送回西南角学生营地。'
-              : '正背负补给（移速降低）。小地图青色点为自行车，骑车可高速运送并减伤！',
-          },
-          waypoint: mkWp(-16.8, 12.2, '学生营地物资站'),
-        };
-      }
-      const nextSupply = this.interactStates.find((s) => s.def.kind === 'supply_pickup' && !s.completed);
-      if (nextSupply) {
-        return {
-          tutorialHint: {
-            step: `引导 ${this.suppliesDelivered + 1}/3`,
-            text: this.mountedBikeId
-              ? '正在骑行！直奔胡同补给点装上物资，路上按 E 可随时下车混入人群或换衣降星。'
-              : '出生点旁停着一辆自行车（小地图青色点），靠近按 E 上车即可高速躲避警棍兵与瓦斯！',
-          },
-          waypoint: mkWp(nextSupply.def.x, nextSupply.def.z, nextSupply.def.label),
-        };
-      }
-      return {
-        tutorialHint: {
-          step: '引导 3/3',
-          text: '2 份物资已全部送达！前往西侧地下通道低调撤离即可通关（亦可挑战点燃北口路障引坦克）。',
-        },
-        waypoint: mkWp(-31, 33, '西侧地下通道撤离口'),
-      };
-    }
-
-    // Chapter 3: guide straight toward nearest tank-proof refuge (underpass or hutong alley entrance)
-    if (this.wanted.level >= 4) {
-      const target =
-        this.playerX <= 0
-          ? { x: -31, z: 33, label: '西侧地下通道（躲避坦克）' }
-          : { x: 31, z: 33, label: '东侧地下通道（躲避坦克）' };
-      return {
-        tutorialHint: {
-          step: '生存引导',
-          text: '坦克无法进入两侧胡同窄巷！可骑附近自行车冲入胡同或地下通道，撑过倒计时即可通关。',
-        },
-        waypoint: mkWp(target.x, target.z, target.label),
-      };
-    }
-    return {
-      tutorialHint: {
-        step: '生存引导',
-        text: '保持隐蔽或绕行胡同周旋，倒计时归零即可达成「坚持到最后」结局。',
-      },
-      waypoint: mkWp(-31, 33, '地下通道安全区'),
-    };
-  }
-
   private pushHud(_force: boolean): void {
     const inUnderpass = SAFE_ZONES.some(
       (z) => z.kind === 'underpass' && distance2D(this.playerX, this.playerZ, z.x, z.z) <= z.radius,
@@ -1882,7 +1767,8 @@ export class GameEngine {
     const inCrowd = SAFE_ZONES.some(
       (z) => z.kind === 'crowd' && distance2D(this.playerX, this.playerZ, z.x, z.z) <= z.radius,
     );
-    const guidance = this.computeGuidance();
+    const guidanceCtx = this.getGuidanceContext();
+    const guidance = computeChapterGuidance(guidanceCtx);
 
     if (this.mode === 'playing' && guidance.waypoint && guidance.waypoint.distance > 3) {
       const dx = guidance.waypoint.x - this.playerX;
@@ -1925,7 +1811,7 @@ export class GameEngine {
       hitFlash: this.hitFlash,
       gasIntensity: this.gasIntensity,
       statusBanner: this.statusBanner,
-      objectives: this.buildObjectives(),
+      objectives: buildChapterObjectives(guidanceCtx),
       tutorialHint: guidance.tutorialHint,
       waypoint: guidance.waypoint,
       prompt: this.buildPrompt(),
@@ -1933,6 +1819,8 @@ export class GameEngine {
       ending: this.endingState,
       fpsEstimate: this.fpsEstimate,
       disguiseActive: this.disguiseTimer > 0,
+      muted: this.saveData.settings.muted,
+      assetProgress: getAssetLoadProgress(),
     };
     this.onHudUpdate(snap, this.saveData);
   }

@@ -886,3 +886,16 @@ input[type="range"]::-webkit-slider-thumb {
     bottom: max(254px, calc(env(safe-area-inset-bottom) + 244px));
   }
 }
+
+#btn-quick-mute {
+  padding: 5px 8px;
+  min-width: 32px;
+  font-size: 13px;
+  line-height: 1;
+}
+
+.asset-progress {
+  color: var(--accent-amber);
+  font-weight: 600;
+}
+

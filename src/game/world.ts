@@ -34,6 +34,7 @@ export interface WorldHandles {
   applyTimeOfDay: (tod: TimeOfDay, blackout: boolean) => void;
   applyQuality: (tier: QualityTier) => void;
   updateCrowdSway: (time: number, dt?: number) => void;
+  updateShadowFocus: (x: number, z: number) => void;
   resetBarricades: () => void;
   burnBarricadeVisual: (id: string) => THREE.Object3D;
 }
@@ -198,14 +199,15 @@ export function buildWorld(
   sunLight.castShadow = true;
   sunLight.shadow.mapSize.set(1024, 1024);
   sunLight.shadow.camera.near = 10;
-  sunLight.shadow.camera.far = 185;
-  const sd = 76;
+  sunLight.shadow.camera.far = 155;
+  const sd = 30;
   sunLight.shadow.camera.left = -sd;
   sunLight.shadow.camera.right = sd;
   sunLight.shadow.camera.top = sd;
   sunLight.shadow.camera.bottom = -sd;
-  sunLight.shadow.bias = -0.0006;
+  sunLight.shadow.bias = -0.0005;
   scene.add(sunLight);
+  scene.add(sunLight.target);
 
   const fillLight = new THREE.DirectionalLight(0x90a8c8, 0.36);
   fillLight.position.set(-40, 28, -32);
@@ -215,6 +217,11 @@ export function buildWorld(
   const monumentUplight = new THREE.PointLight(0xffe1a8, 0, 26, 1.4);
   monumentUplight.position.set(0, 4.5, 11.5);
   scene.add(monumentUplight);
+
+  // Pooled fire light kept permanently in scene (intensity=0 when idle) so burning a barricade never triggers shader recompilation
+  const pooledFireLight = new THREE.PointLight(0xff7722, 0, 18);
+  pooledFireLight.position.set(0, 2.1, -12.3);
+  scene.add(pooledFireLight);
 
   // Ground: refined Beijing granite slabs (lightweight PBR without heavy per-pixel bump derivative)
   const groundMat = new THREE.MeshStandardMaterial({
@@ -1085,6 +1092,7 @@ export function buildWorld(
   };
 
   const resetBarricades = () => {
+    pooledFireLight.intensity = 0;
     barricadeMeshes.forEach((obj) => {
       obj.visible = true;
       obj.position.y = obj instanceof THREE.Group ? 0 : 0.575;
@@ -1093,12 +1101,29 @@ export function buildWorld(
     });
   };
 
+  const sunOffset = new THREE.Vector3();
+  const updateShadowFocus = (x: number, z: number) => {
+    if (!sunLight.castShadow) return;
+    // Snap shadow camera target to 1m grid to prevent shimmering edges when walking/riding
+    const sx = Math.round(x);
+    const sz = Math.round(z);
+    if (sunLight.target.position.x === sx && sunLight.target.position.z === sz) return;
+    if (lastTod === 'morning') sunOffset.set(42, 58, 34);
+    else if (lastTod === 'dusk') sunOffset.set(-55, 22, -18);
+    else sunOffset.set(25, 48, 22);
+    sunLight.target.position.set(sx, 0, sz);
+    sunLight.position.set(sx + sunOffset.x, sunOffset.y, sz + sunOffset.z);
+    sunLight.target.updateMatrixWorld();
+  };
+
   const burnBarricadeVisual = (id: string): THREE.Object3D => {
     const existing = barricadeMeshes.get(id);
     const flameGroup = new THREE.Group();
     if (existing) {
       flameGroup.position.set(existing.position.x, 1.1, existing.position.z);
+      pooledFireLight.position.set(existing.position.x, 2.3, existing.position.z);
     }
+    pooledFireLight.intensity = 18;
     const flameMat = new THREE.MeshBasicMaterial({
       color: 0xff7b29,
       transparent: true,
@@ -1113,9 +1138,7 @@ export function buildWorld(
       new THREE.MeshBasicMaterial({ color: 0xffca4b, transparent: true, opacity: 0.9 }),
     );
     f3.position.set(0.9, 0.85, -0.1);
-    const fireLight = new THREE.PointLight(0xff7722, 18, 18);
-    fireLight.position.set(0, 2.1, 0);
-    flameGroup.add(f1, f2, f3, fireLight);
+    flameGroup.add(f1, f2, f3);
     root.add(flameGroup);
     return flameGroup;
   };
@@ -1134,6 +1157,7 @@ export function buildWorld(
     applyTimeOfDay,
     applyQuality,
     updateCrowdSway,
+    updateShadowFocus,
     resetBarricades,
     burnBarricadeVisual,
   };

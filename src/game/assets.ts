@@ -5,9 +5,7 @@ export type ModelAssetKey =
   | 'guard'
   | 'baton_prop'
   | 'citizen'
-  | 'citizen2'
   | 'citizen_female'
-  | 'citizen_old'
   | 'apc'
   | 'tank'
   | 'bicycle'
@@ -36,9 +34,7 @@ export const MODEL_URLS: Record<ModelAssetKey, string> = {
   guard: './models/guard.glb',
   baton_prop: './models/baton.glb',
   citizen: './models/citizen.glb',
-  citizen2: './models/citizen2.glb',
   citizen_female: './models/citizen_female.glb',
-  citizen_old: './models/citizen_old.glb',
   apc: './models/apc.glb',
   tank: './models/tank.glb',
   bicycle: './models/bicycle.glb',
@@ -66,6 +62,13 @@ const SKINNED_KEYS = new Set<ModelAssetKey>([
   'tank',
 ]);
 const cache = new Map<ModelAssetKey, Promise<LoadedGltfAsset | null>>();
+const settledKeys = new Set<ModelAssetKey>();
+const requestedKeys = new Set<ModelAssetKey>();
+
+export function getAssetLoadProgress(): { loaded: number; total: number } {
+  return { loaded: settledKeys.size, total: requestedKeys.size };
+}
+
 let loaderPromise: Promise<{
   loader: import('three/examples/jsm/loaders/GLTFLoader.js').GLTFLoader;
   skeletonClone: (obj: THREE.Object3D) => THREE.Object3D;
@@ -98,11 +101,15 @@ async function getConfiguredLoader() {
  */
 export async function loadGltfAsset(key: ModelAssetKey): Promise<LoadedGltfAsset | null> {
   const url = MODEL_URLS[key];
+  requestedKeys.add(key);
   let pending = cache.get(key);
   if (!pending) {
     pending = (async () => {
       const ctx = await getConfiguredLoader();
-      if (!ctx) return null;
+      if (!ctx) {
+        settledKeys.add(key);
+        return null;
+      }
       return new Promise<LoadedGltfAsset | null>((resolve) => {
         ctx.loader.load(
           url,
@@ -113,10 +120,14 @@ export async function loadGltfAsset(key: ModelAssetKey): Promise<LoadedGltfAsset
                 child.receiveShadow = true;
               }
             });
+            settledKeys.add(key);
             resolve({ scene: gltf.scene, animations: gltf.animations ?? [] });
           },
           undefined,
-          () => resolve(null),
+          () => {
+            settledKeys.add(key);
+            resolve(null);
+          },
         );
       });
     })();

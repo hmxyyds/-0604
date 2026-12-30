@@ -55,6 +55,22 @@ export class HudController {
   private tutorialStepEl: HTMLSpanElement | null = null;
   private tutorialTextEl: HTMLDivElement | null = null;
   private waypointChip: HTMLDivElement | null = null;
+  private quickMuteBtn: HTMLButtonElement | null = null;
+  private titleAssetProgressEl: HTMLSpanElement | null = null;
+  private minimapBg: HTMLCanvasElement | null = null;
+
+  // Dirty-check caches to avoid redundant DOM writes at 15Hz
+  private lastPillsHtml = '';
+  private lastObjHtml = '';
+  private lastInteractBtnHtml = '';
+  private lastWaypointText = '';
+  private lastTutorialKey = '';
+  private lastBannerText = '';
+  private lastPromptKey = '';
+  private lastCountdownText = '';
+  private lastStarClasses: string[] = [];
+  private lastAssetProgressText = '';
+  private lastMutedState: boolean | null = null;
 
   constructor(root: HTMLElement, engine: GameEngine) {
     this.root = root;
@@ -127,7 +143,9 @@ export class HudController {
       }
     }
 
-    if (snap.mode === 'playing' || snap.mode === 'paused') {
+    if (snap.mode === 'title') {
+      this.updateTitleProgress(snap);
+    } else if (snap.mode === 'playing' || snap.mode === 'paused') {
       this.updatePlayingHud(snap);
     }
   }
@@ -157,6 +175,19 @@ export class HudController {
     this.tutorialStepEl = null;
     this.tutorialTextEl = null;
     this.waypointChip = null;
+    this.quickMuteBtn = null;
+    this.titleAssetProgressEl = null;
+    this.lastPillsHtml = '';
+    this.lastObjHtml = '';
+    this.lastInteractBtnHtml = '';
+    this.lastWaypointText = '';
+    this.lastTutorialKey = '';
+    this.lastBannerText = '';
+    this.lastPromptKey = '';
+    this.lastCountdownText = '';
+    this.lastStarClasses = [];
+    this.lastAssetProgressText = '';
+    this.lastMutedState = null;
   }
 
   private buildTitleScreen(save: SaveData): void {
@@ -216,6 +247,7 @@ export class HudController {
       <div class="title-footer">
         <div>
           已解锁结局：${endingCount}/3 · 操控：WASD/左摇杆 · Shift 奔跑 · Space 翻越 · C 蹲下 · E 互动/上下车
+          <span id="title-asset-progress" class="asset-progress"></span>
           <span style="opacity:0.65;margin-left:8px;">Bicycle, Bus &amp; Bullhorn by Poly by Google (CC BY 3.0, Poly Pizza)</span>
         </div>
         <div class="footer-controls">
@@ -282,10 +314,11 @@ export class HudController {
       this.selectedChapter = 'chapter-1';
     });
 
+    this.titleAssetProgressEl = overlay.querySelector('#title-asset-progress');
     this.root.appendChild(overlay);
   }
 
-  private buildPlayingHud(_save: SaveData): void {
+  private buildPlayingHud(save: SaveData): void {
     const layer = document.createElement('div');
     layer.className = 'hud-layer';
     layer.innerHTML = `
@@ -329,6 +362,9 @@ export class HudController {
             <span class="star">★</span>
             <span class="star">★</span>
           </div>
+          <button class="btn btn-sm hud-interactive ${save.settings.muted ? 'btn-active' : ''}" id="btn-quick-mute" title="静音切换">
+            ${save.settings.muted ? '🔇' : '🔊'}
+          </button>
           <button class="btn btn-sm hud-interactive" id="btn-pause">暂停</button>
         </div>
         <div class="minimap-wrap">
@@ -390,6 +426,7 @@ export class HudController {
     this.tutorialCard = layer.querySelector('#tutorial-card');
     this.tutorialStepEl = layer.querySelector('#tutorial-step');
     this.tutorialTextEl = layer.querySelector('#tutorial-text');
+    this.quickMuteBtn = layer.querySelector('#btn-quick-mute');
 
     layer.querySelector('#btn-dismiss-tutorial')?.addEventListener('click', () => {
       this.tutorialDismissed = true;
@@ -402,6 +439,10 @@ export class HudController {
       layer.querySelector('#joystick-knob'),
     );
 
+    this.quickMuteBtn?.addEventListener('click', () => {
+      const nextMuted = !this.engine.getSaveData().settings.muted;
+      this.engine.setMuted(nextMuted);
+    });
     layer.querySelector('#btn-pause')?.addEventListener('click', () => this.engine.setPaused(true));
 
     const bindHold = (el: HTMLElement | null, setter: (held: boolean) => void) => {
@@ -580,6 +621,22 @@ export class HudController {
     this.root.appendChild(backdrop);
   }
 
+  private updateTitleProgress(snap: HudSnapshot): void {
+    if (!this.titleAssetProgressEl) return;
+    const { loaded, total } = snap.assetProgress;
+    let text = '';
+    if (total > 0 && loaded < total) {
+      const pct = Math.min(99, Math.round((loaded / total) * 100));
+      text = ` · 素材加载中 ${loaded}/${total} (${pct}%)`;
+    } else if (total > 0) {
+      text = ' · 素材已就绪';
+    }
+    if (text !== this.lastAssetProgressText) {
+      this.lastAssetProgressText = text;
+      this.titleAssetProgressEl.textContent = text;
+    }
+  }
+
   private updatePlayingHud(snap: HudSnapshot): void {
     if (this.fxHit) this.fxHit.style.opacity = `${Math.min(1, snap.hitFlash)}`;
     if (this.fxGas) this.fxGas.style.opacity = `${Math.min(1, snap.gasIntensity)}`;
@@ -591,6 +648,12 @@ export class HudController {
     if (this.momFill)
       this.momFill.style.width = `${Math.min(100, (snap.momentum / snap.targetMomentum) * 100)}%`;
     if (this.momVal) this.momVal.textContent = `${snap.momentum}`;
+
+    if (this.quickMuteBtn && snap.muted !== this.lastMutedState) {
+      this.lastMutedState = snap.muted;
+      this.quickMuteBtn.textContent = snap.muted ? '🔇' : '🔊';
+      this.quickMuteBtn.classList.toggle('btn-active', snap.muted);
+    }
 
     if (this.crouchBtn) {
       this.crouchBtn.classList.toggle('active', snap.isCrouching);
@@ -605,21 +668,28 @@ export class HudController {
       if (snap.isCarryingSupply) pills.push(snap.isRidingBike ? '<span class="pill pill-warn">后座载有物资</span>' : '<span class="pill pill-warn">搬运物资（减速）</span>');
       if (snap.isInTearGas) pills.push('<span class="pill pill-danger">催泪瓦斯影响</span>');
       if (snap.isBlackout) pills.push('<span class="pill pill-danger">广场熄灯</span>');
-      this.statusPills.innerHTML = pills.join('');
+      const pillsHtml = pills.join('');
+      if (pillsHtml !== this.lastPillsHtml) {
+        this.lastPillsHtml = pillsHtml;
+        this.statusPills.innerHTML = pillsHtml;
+      }
     }
 
     if (this.touchInteractBtn) {
-      if (snap.prompt?.kind === 'bicycle') {
-        this.touchInteractBtn.innerHTML = '上车<small>E</small>';
-      } else if (snap.isRidingBike && !snap.prompt) {
-        this.touchInteractBtn.innerHTML = '下车<small>E</small>';
-      } else {
-        this.touchInteractBtn.innerHTML = '互动<small>E</small>';
+      const btnHtml =
+        snap.prompt?.kind === 'bicycle'
+          ? '上车<small>E</small>'
+          : snap.isRidingBike && !snap.prompt
+            ? '下车<small>E</small>'
+            : '互动<small>E</small>';
+      if (btnHtml !== this.lastInteractBtnHtml) {
+        this.lastInteractBtnHtml = btnHtml;
+        this.touchInteractBtn.innerHTML = btnHtml;
       }
     }
 
     if (this.objList) {
-      this.objList.innerHTML = snap.objectives
+      const objHtml = snap.objectives
         .map(
           (o) => `
           <div class="obj-item ${o.done ? 'done' : ''}">
@@ -628,42 +698,63 @@ export class HudController {
           </div>`,
         )
         .join('');
+      if (objHtml !== this.lastObjHtml) {
+        this.lastObjHtml = objHtml;
+        this.objList.innerHTML = objHtml;
+      }
     }
 
     if (this.countdownEl) {
-      if (snap.survivalRemaining !== null) {
-        this.countdownEl.style.display = 'block';
-        this.countdownEl.textContent = `撑过封锁倒计时 ${Math.ceil(snap.survivalRemaining)}s`;
-      } else {
-        this.countdownEl.style.display = 'none';
+      const text = snap.survivalRemaining !== null ? `撑过封锁倒计时 ${Math.ceil(snap.survivalRemaining)}s` : '';
+      if (text !== this.lastCountdownText) {
+        this.lastCountdownText = text;
+        if (text) {
+          this.countdownEl.style.display = 'block';
+          this.countdownEl.textContent = text;
+        } else {
+          this.countdownEl.style.display = 'none';
+        }
       }
     }
 
     if (this.waypointChip) {
-      if (snap.waypoint) {
-        this.waypointChip.style.display = 'block';
-        this.waypointChip.textContent = `目标：${snap.waypoint.label} · ${snap.waypoint.distance}m`;
-      } else {
-        this.waypointChip.style.display = 'none';
+      const text = snap.waypoint ? `目标：${snap.waypoint.label} · ${snap.waypoint.distance}m` : '';
+      if (text !== this.lastWaypointText) {
+        this.lastWaypointText = text;
+        if (text) {
+          this.waypointChip.style.display = 'block';
+          this.waypointChip.textContent = text;
+        } else {
+          this.waypointChip.style.display = 'none';
+        }
       }
     }
 
     if (this.tutorialCard && this.tutorialStepEl && this.tutorialTextEl) {
-      if (!this.tutorialDismissed && snap.tutorialHint && !snap.prompt) {
-        this.tutorialCard.style.display = 'block';
-        this.tutorialStepEl.textContent = snap.tutorialHint.step;
-        this.tutorialTextEl.textContent = snap.tutorialHint.text;
-      } else {
-        this.tutorialCard.style.display = 'none';
+      const show = !this.tutorialDismissed && Boolean(snap.tutorialHint) && !snap.prompt;
+      const key = show && snap.tutorialHint ? `${snap.tutorialHint.step}|${snap.tutorialHint.text}` : '';
+      if (key !== this.lastTutorialKey) {
+        this.lastTutorialKey = key;
+        if (show && snap.tutorialHint) {
+          this.tutorialCard.style.display = 'block';
+          this.tutorialStepEl.textContent = snap.tutorialHint.step;
+          this.tutorialTextEl.textContent = snap.tutorialHint.text;
+        } else {
+          this.tutorialCard.style.display = 'none';
+        }
       }
     }
 
     if (this.bannerEl) {
-      if (snap.statusBanner) {
-        this.bannerEl.style.display = 'block';
-        this.bannerEl.textContent = snap.statusBanner;
-      } else {
-        this.bannerEl.style.display = 'none';
+      const text = snap.statusBanner ?? '';
+      if (text !== this.lastBannerText) {
+        this.lastBannerText = text;
+        if (text) {
+          this.bannerEl.style.display = 'block';
+          this.bannerEl.textContent = text;
+        } else {
+          this.bannerEl.style.display = 'none';
+        }
       }
     }
 
@@ -671,18 +762,28 @@ export class HudController {
       const active = idx < snap.wantedLevel;
       const danger = active && snap.wantedLevel >= 4;
       const blink = active && !snap.wantedSpotted && snap.wantedCooldownRatio > 0.12;
-      el.className = `star${active ? ' active' : ''}${danger ? ' danger' : ''}${blink ? ' blink' : ''}`;
+      const cls = `star${active ? ' active' : ''}${danger ? ' danger' : ''}${blink ? ' blink' : ''}`;
+      if (this.lastStarClasses[idx] !== cls) {
+        this.lastStarClasses[idx] = cls;
+        el.className = cls;
+      }
     });
 
     if (this.interactWrap && this.interactTitle && this.interactAction && this.interactBar) {
       if (snap.prompt) {
-        this.interactWrap.style.display = 'flex';
-        this.interactWrap.classList.toggle('radical', snap.prompt.isRadical);
-        this.interactTitle.textContent = snap.prompt.label;
-        this.interactAction.textContent = `${snap.prompt.actionLabel} [E]`;
-        this.interactBar.style.width = `${Math.round(snap.prompt.progress * 100)}%`;
-        this.touchInteractBtn?.classList.toggle('radical', snap.prompt.isRadical);
-      } else {
+        const pct = Math.round(snap.prompt.progress * 100);
+        const key = `${snap.prompt.id}|${snap.prompt.label}|${snap.prompt.actionLabel}|${snap.prompt.isRadical}|${pct}`;
+        if (key !== this.lastPromptKey) {
+          this.lastPromptKey = key;
+          this.interactWrap.style.display = 'flex';
+          this.interactWrap.classList.toggle('radical', snap.prompt.isRadical);
+          this.interactTitle.textContent = snap.prompt.label;
+          this.interactAction.textContent = `${snap.prompt.actionLabel} [E]`;
+          this.interactBar.style.width = `${pct}%`;
+          this.touchInteractBtn?.classList.toggle('radical', snap.prompt.isRadical);
+        }
+      } else if (this.lastPromptKey !== '') {
+        this.lastPromptKey = '';
         this.interactWrap.style.display = 'none';
         this.touchInteractBtn?.classList.remove('radical');
       }
@@ -693,44 +794,62 @@ export class HudController {
     }
   }
 
+  private ensureMinimapBg(w: number, h: number): HTMLCanvasElement {
+    if (this.minimapBg && this.minimapBg.width === w && this.minimapBg.height === h) {
+      return this.minimapBg;
+    }
+    const bg = document.createElement('canvas');
+    bg.width = w;
+    bg.height = h;
+    const ctx = bg.getContext('2d');
+    if (ctx) {
+      const mapX = (x: number) =>
+        ((x - WORLD_BOUNDS.minX) / (WORLD_BOUNDS.maxX - WORLD_BOUNDS.minX)) * w;
+      const mapZ = (z: number) =>
+        ((z - WORLD_BOUNDS.minZ) / (WORLD_BOUNDS.maxZ - WORLD_BOUNDS.minZ)) * h;
+
+      // Background square
+      ctx.fillStyle = '#242320';
+      ctx.fillRect(0, 0, w, h);
+
+      // Chang'an Avenue band
+      ctx.fillStyle = '#3b3d40';
+      const rTop = mapZ(ROAD_BOUNDS.minZ);
+      const rBot = mapZ(ROAD_BOUNDS.maxZ);
+      ctx.fillRect(0, rTop, w, rBot - rTop);
+
+      // Hutong safe-from-tank side overlays
+      ctx.fillStyle = 'rgba(72, 92, 76, 0.25)';
+      ctx.fillRect(0, mapZ(-12), mapX(-36.5), h - mapZ(-12));
+      ctx.fillRect(mapX(36.5), mapZ(-12), w - mapX(36.5), h - mapZ(-12));
+
+      // Static buildings & walls
+      for (const b of STATIC_COLLIDERS) {
+        if (b.tankOnly) continue;
+        ctx.fillStyle =
+          b.kind === 'city_wall' || b.kind === 'gatehouse'
+            ? '#8c3129'
+            : b.kind === 'monument' || b.kind === 'memorial_hall'
+              ? '#aba392'
+              : '#524e47';
+        ctx.fillRect(mapX(b.minX), mapZ(b.minZ), mapX(b.maxX) - mapX(b.minX), mapZ(b.maxZ) - mapZ(b.minZ));
+      }
+    }
+    this.minimapBg = bg;
+    return bg;
+  }
+
   private drawMinimap(canvas: HTMLCanvasElement, items: MinimapEntity[]): void {
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     const w = canvas.width;
     const h = canvas.height;
-    ctx.clearRect(0, 0, w, h);
+    ctx.drawImage(this.ensureMinimapBg(w, h), 0, 0);
 
     const mapX = (x: number) =>
       ((x - WORLD_BOUNDS.minX) / (WORLD_BOUNDS.maxX - WORLD_BOUNDS.minX)) * w;
     const mapZ = (z: number) =>
       ((z - WORLD_BOUNDS.minZ) / (WORLD_BOUNDS.maxZ - WORLD_BOUNDS.minZ)) * h;
-
-    // Background square
-    ctx.fillStyle = '#242320';
-    ctx.fillRect(0, 0, w, h);
-
-    // Chang'an Avenue band
-    ctx.fillStyle = '#3b3d40';
-    const rTop = mapZ(ROAD_BOUNDS.minZ);
-    const rBot = mapZ(ROAD_BOUNDS.maxZ);
-    ctx.fillRect(0, rTop, w, rBot - rTop);
-
-    // Hutong safe-from-tank side overlays
-    ctx.fillStyle = 'rgba(72, 92, 76, 0.25)';
-    ctx.fillRect(0, mapZ(-12), mapX(-36.5), h - mapZ(-12));
-    ctx.fillRect(mapX(36.5), mapZ(-12), w - mapX(36.5), h - mapZ(-12));
-
-    // Buildings & walls
-    for (const b of STATIC_COLLIDERS) {
-      if (b.tankOnly) continue;
-      ctx.fillStyle =
-        b.kind === 'city_wall' || b.kind === 'gatehouse'
-          ? '#8c3129'
-          : b.kind === 'monument' || b.kind === 'memorial_hall'
-            ? '#aba392'
-            : '#524e47';
-      ctx.fillRect(mapX(b.minX), mapZ(b.minZ), mapX(b.maxX) - mapX(b.minX), mapZ(b.maxZ) - mapZ(b.minZ));
-    }
 
     // Dynamic entities
     for (const it of items) {

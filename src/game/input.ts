@@ -30,6 +30,8 @@ export class InputManager {
   private lookPointerId: number | null = null;
   private lookLastX = 0;
   private lookLastY = 0;
+  private activeTouches = new Map<number, { x: number; y: number }>();
+  private lastPinchDist: number | null = null;
   private mouseDragging = false;
   private joystickBaseEl: HTMLElement | null = null;
   private joystickKnobEl: HTMLElement | null = null;
@@ -77,6 +79,11 @@ export class InputManager {
       if (target && target.closest('.hud-interactive')) return;
 
       if (e.pointerType === 'touch') {
+        this.activeTouches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (this.activeTouches.size === 2) {
+          const pts = Array.from(this.activeTouches.values());
+          this.lastPinchDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+        }
         const halfW = window.innerWidth * 0.44;
         if (e.clientX < halfW && this.joyPointerId === null) {
           this.joyPointerId = e.pointerId;
@@ -100,6 +107,19 @@ export class InputManager {
 
     this.boundPointerMove = (e) => {
       if (!this.active) return;
+      if (e.pointerType === 'touch' && this.activeTouches.has(e.pointerId)) {
+        this.activeTouches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        // Two-finger pinch zooms camera when both touches are outside single-finger joystick drag
+        if (this.activeTouches.size === 2 && this.joyPointerId === null) {
+          const pts = Array.from(this.activeTouches.values());
+          const d = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+          if (this.lastPinchDist !== null) {
+            this.zoomDelta += (this.lastPinchDist - d) * 0.032;
+          }
+          this.lastPinchDist = d;
+          return;
+        }
+      }
       if (e.pointerId === this.joyPointerId) {
         const maxR = 48;
         const dx = e.clientX - this.joyOriginX;
@@ -123,6 +143,12 @@ export class InputManager {
     };
 
     this.boundPointerUp = (e) => {
+      if (e.pointerType === 'touch') {
+        this.activeTouches.delete(e.pointerId);
+        if (this.activeTouches.size < 2) {
+          this.lastPinchDist = null;
+        }
+      }
       if (e.pointerId === this.joyPointerId) {
         this.joyPointerId = null;
         this.touchMoveX = 0;
@@ -236,6 +262,8 @@ export class InputManager {
   private resetTouch(): void {
     this.joyPointerId = null;
     this.lookPointerId = null;
+    this.activeTouches.clear();
+    this.lastPinchDist = null;
     this.mouseDragging = false;
     this.touchMoveX = 0;
     this.touchMoveY = 0;

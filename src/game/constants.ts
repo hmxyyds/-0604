@@ -139,6 +139,8 @@ export const STATIC_COLLIDERS: Aabb2D[] = [
 
   // Central Monument upper terrace step2 (11.6x11.6 at z=16.8); lower step1 & north stairs remain walkable via getGroundHeight()
   { id: 'monument-core', minX: -5.8, maxX: 5.8, minZ: 11.0, maxZ: 22.6, height: 22, blocksSight: true, kind: 'monument' },
+  // Prevent heavy tanks from clipping through the raised 0.72m step1 terrace
+  { id: 'monument-step1-tank', minX: -7.6, maxX: 7.6, minZ: 9.2, maxZ: 24.4, height: 0.72, blocksSight: false, tankOnly: true, kind: 'tank_blocker' },
 
   // Student camp tents (matches tent.glb 3.11x5.3 scaled 0.85 = 2.64x4.5m, ry=0)
   { id: 'tent-a', minX: -22.85, maxX: -20.15, minZ: 9.65, maxZ: 14.15, height: 2.2, blocksSight: false, kind: 'camp_tent' },
