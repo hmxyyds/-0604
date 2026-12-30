@@ -282,6 +282,7 @@ export interface HudSnapshot {
   cameraMode: CameraMode;
   headBob: boolean;
   assetProgress: { loaded: number; total: number };
+  cinemaProgress: { loaded: number; total: number; ready: boolean };
 }
 
 export interface WorldInteractableState {

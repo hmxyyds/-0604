@@ -101,19 +101,17 @@ export async function loadBatch2WorldProps(
     });
   });
 
-  // 5. Branching trees replacing green cones
-  void loadGltfAsset('tree').then((sample) => {
-    if (!sample) return;
+  // 5. Realistic multi-branched Beijing scholar trees replacing lollipop spheres/cones
+  void import('./cinemaProps.ts').then(({ createRealisticTreeFactory }) => {
+    const factory = createRealisticTreeFactory();
     fallback.trees.forEach((o) => (o.visible = false));
-    treeCoords.forEach(async ([x, z], i) => {
-      const a = await loadGltfAsset('tree');
-      if (!a) return;
-      a.scene.position.set(x, -0.04, z);
-      a.scene.rotation.y = (i * 1.7) % (Math.PI * 2);
-      const s = 0.92 + (i % 3) * 0.14;
-      a.scene.scale.set(s, s, s);
-      root.add(a.scene);
-      addGroundAo(root, x, z, 3.8 * s, 3.8 * s, 0.5);
+    treeCoords.forEach(([x, z], i) => {
+      const s = 0.88 + (i % 4) * 0.12;
+      const tree = factory.createTree(i * 31 + 7, s);
+      tree.position.set(x, 0, z);
+      tree.rotation.y = (i * 1.7) % (Math.PI * 2);
+      root.add(tree);
+      addGroundAo(root, x, z, 5.2 * s, 5.2 * s, 0.48);
     });
   });
 

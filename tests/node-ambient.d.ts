@@ -1,5 +1,7 @@
 declare module 'node:fs' {
   export function readdirSync(dir: string): string[];
+  export function existsSync(filePath: string): boolean;
+  export function statSync(filePath: string): { size: number };
   export function readFileSync(filePath: string): {
     length: number;
     readUInt32LE(offset: number): number;
@@ -7,6 +9,8 @@ declare module 'node:fs' {
   };
   const fs: {
     readdirSync: typeof readdirSync;
+    existsSync: typeof existsSync;
+    statSync: typeof statSync;
     readFileSync: typeof readFileSync;
   };
   export default fs;

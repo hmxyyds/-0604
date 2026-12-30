@@ -22,6 +22,8 @@ import { getAssetLoadProgress } from './assets.ts';
 import { SoundEngine } from './audio.ts';
 import { FollowCameraController } from './camera.ts';
 import { CHAPTER_MAP, ENDINGS } from './chapters.ts';
+import { getCinemaLoadStatus } from './cinemaAssets.ts';
+import { type CinemaPostPipeline, createCinemaPostPipeline, isSoftwareWebGL } from './cinemaPost.ts';
 import {
   APC_STOP_POINTS,
   BIKE_CONSTANTS,
@@ -189,6 +191,7 @@ interface DebrisBurst {
 export class GameEngine {
   private canvas: HTMLCanvasElement;
   private renderer: THREE.WebGLRenderer;
+  private post: CinemaPostPipeline;
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
   private textures: ProceduralTextureSet;
@@ -294,13 +297,13 @@ export class GameEngine {
 
     this.renderer = new THREE.WebGLRenderer({
       canvas,
-      antialias: this.saveData.settings.quality !== 'low',
+      antialias: true,
       powerPreference: 'high-performance',
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.05;
-    this.renderer.shadowMap.enabled = this.saveData.settings.quality !== 'low';
+    this.renderer.toneMappingExposure = 1.04;
+    this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
     this.scene = new THREE.Scene();
@@ -308,6 +311,7 @@ export class GameEngine {
 
     this.textures = createProceduralTextures();
     this.world = buildWorld(this.scene, this.textures, this.renderer);
+    this.post = createCinemaPostPipeline(this.renderer, this.scene, this.camera);
     this.scene.add(this.entityLayer);
     this.scene.add(this.owBeaconGroup);
 
@@ -351,10 +355,10 @@ export class GameEngine {
       this.studentGltf = ctrl;
     });
 
-    this.applyQuality(this.saveData.settings.quality);
+    this.applyQuality('high');
     this.chapter = CHAPTER_MAP[this.saveData.lastChapterId] ?? CHAPTER_MAP['chapter-1'];
     this.loadChapterScene(this.chapter, 'title');
-    this.world.applyTimeOfDay('morning', false);
+    this.syncTimeOfDay('morning', false);
 
     this.handleResize();
     window.addEventListener('resize', this.handleResize);
@@ -403,7 +407,7 @@ export class GameEngine {
     this.openWorldTimeOfDay = next;
     this.saveData = updateOpenWorld(this.saveData, { activeTimeOfDay: next });
     saveGame(this.saveData);
-    this.world.applyTimeOfDay(next, this.blackoutActive);
+    this.syncTimeOfDay(next, this.blackoutActive);
     const label = next === 'morning' ? '清晨' : next === 'dusk' ? '黄昏' : '深夜';
     this.showBanner(`已切换时段：${label}`, 2.0);
     this.pushHud(true);
@@ -460,15 +464,22 @@ export class GameEngine {
     this.input.setActive(false);
     this.sound.updateTankRumble(null, false);
     this.endingState = null;
-    this.world.applyTimeOfDay('morning', false);
+    this.syncTimeOfDay('morning', false);
     this.pushHud(true);
   }
 
+  private syncTimeOfDay(tod: TimeOfDay, blackout: boolean): void {
+    this.world.applyTimeOfDay(tod, blackout);
+    this.post.setTimeOfDay(tod, blackout);
+  }
+
   public applyQuality(tier: QualityTier): void {
-    const pixelRatioCap = tier === 'high' ? 1.5 : tier === 'medium' ? 1.25 : 1.0;
+    const sw = isSoftwareWebGL(this.renderer);
+    const pixelRatioCap = sw ? 1.0 : tier === 'high' ? 2.0 : tier === 'medium' ? 1.5 : 1.0;
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, pixelRatioCap));
     this.renderer.shadowMap.enabled = tier !== 'low';
     this.world.applyQuality(tier);
+    this.post.setEnabled(!sw && tier !== 'low');
     this.saveData = updateSettings(this.saveData, { quality: tier });
     saveGame(this.saveData);
     this.handleResize();
@@ -542,7 +553,7 @@ export class GameEngine {
     this.haptics.setEnabled(this.saveData.settings.haptics);
     this.followCam.setMode(this.saveData.settings.cameraMode, this.playerYaw);
     this.syncPlayerVisibility();
-    this.applyQuality(this.saveData.settings.quality);
+    this.applyQuality('high');
     this.pushHud(true);
     return this.saveData;
   }
@@ -554,6 +565,7 @@ export class GameEngine {
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h, false);
+    this.post.resize(w, h, this.renderer.getPixelRatio());
   };
 
   private clearDynamicEntities(): void {
@@ -816,7 +828,7 @@ export class GameEngine {
     this.activeMissionId = nextMain?.id ?? null;
     this.activeMissionStepIdx = 0;
 
-    this.world.applyTimeOfDay(this.openWorldTimeOfDay, false);
+    this.syncTimeOfDay(this.openWorldTimeOfDay, false);
     this.refreshOpenWorldInteractables();
 
     // Populate open-world patrols across all districts (light count for smooth mobile FPS)
@@ -892,7 +904,7 @@ export class GameEngine {
     this.activeHoldProgress = 0;
     this.endingState = null;
 
-    this.world.applyTimeOfDay(def.timeOfDay, false);
+    this.syncTimeOfDay(def.timeOfDay, false);
 
     this.interactStates = INTERACTABLES.filter(
       (i) => !i.chapterIds || i.chapterIds.includes(def.id),
@@ -1138,7 +1150,7 @@ export class GameEngine {
     }
 
     if (this.mode !== 'paused') {
-      this.renderer.render(this.scene, this.camera);
+      this.post.render(this.simTime);
     }
 
     if (nowMs - this.lastHudPush >= 65) {
@@ -1626,7 +1638,7 @@ export class GameEngine {
     }
     if (level >= 5 && !this.blackoutActive) {
       this.blackoutActive = true;
-      this.world.applyTimeOfDay(this.chapter.timeOfDay, true);
+      this.syncTimeOfDay(this.chapter.timeOfDay, true);
       this.sound.playBlackout();
       this.haptics.blackout();
       if (this.tanks.length < 3) {
@@ -1722,7 +1734,7 @@ export class GameEngine {
       this.activeMissionStepIdx = 0;
       if (mission.timeOfDay !== this.openWorldTimeOfDay) {
         this.openWorldTimeOfDay = mission.timeOfDay;
-        this.world.applyTimeOfDay(this.openWorldTimeOfDay, this.blackoutActive);
+        this.syncTimeOfDay(this.openWorldTimeOfDay, this.blackoutActive);
       }
       if (mission.startWantedHeat > this.wanted.heat) {
         this.wanted = createWantedState(mission.startWantedHeat, 0);
@@ -2566,6 +2578,7 @@ export class GameEngine {
       cameraMode: this.saveData.settings.cameraMode,
       headBob: this.saveData.settings.headBob,
       assetProgress: getAssetLoadProgress(),
+      cinemaProgress: getCinemaLoadStatus(),
     };
     this.onHudUpdate(snap, this.saveData);
   }
@@ -2576,6 +2589,7 @@ export class GameEngine {
     window.removeEventListener('resize', this.handleResize);
     this.input.dispose();
     this.sound.dispose();
+    this.post.dispose();
     this.textures.dispose();
     this.renderer.dispose();
   }

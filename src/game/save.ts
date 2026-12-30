@@ -91,21 +91,8 @@ function sanitizeOpenWorld(raw: unknown): OpenWorldSave {
 }
 
 export function detectDefaultQuality(): QualityTier {
-  if (typeof window === 'undefined' || typeof navigator === 'undefined') {
-    return 'medium';
-  }
-  const coarse =
-    window.matchMedia?.('(pointer: coarse)').matches ||
-    'ontouchstart' in window ||
-    navigator.maxTouchPoints > 0;
-  const nav = navigator as Navigator & { deviceMemory?: number };
-  const mem = nav.deviceMemory ?? 4;
-  const cores = nav.hardwareConcurrency ?? 4;
-
-  if (coarse && (mem <= 3 || cores <= 4)) return 'low';
-  if (coarse) return 'medium';
-  if (cores >= 6 && mem >= 6) return 'high';
-  return 'medium';
+  // Always default to maximum cinematic quality; runtime software/slow-GPU guards handle safety automatically.
+  return 'high';
 }
 
 function emptyProgress(): ChapterProgress {

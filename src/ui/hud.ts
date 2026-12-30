@@ -10,7 +10,6 @@ import type {
   ChapterId,
   HudSnapshot,
   MinimapEntity,
-  QualityTier,
   SaveData,
 } from '../types.ts';
 
@@ -233,16 +232,15 @@ export class HudController {
       `;
     }).join('');
 
-    const q = save.settings.quality;
     const endingCount = save.unlockedEndings.length;
     const ow = save.openWorld;
 
     overlay.innerHTML = `
       <div class="title-top">
-        <div class="title-kicker">3D Web Open World &amp; Classic Demo · 本地自动存档</div>
+        <div class="title-kicker">3D Web Open World &amp; Classic Demo · 默认电影级最高画质</div>
         <h1 class="title-heading">长安街突围</h1>
         <p class="title-sub">
-          全新无缝 300m×220m 开放街区已上线：中心广场、西胡同安全屋、东街医院急救站、南城印刷坊与东西公交枢纽。可骑自行车或驾驶货运厢车穿行窄巷——坦克无法进入胡同。
+          全新无缝 300m×220m 开放街区已上线：中心广场、西胡同安全屋、东街医院急救站、南城印刷坊与东西公交枢纽。真 HDR 环境光、2K PBR 材质、雨后积水实时倒影与电影级后期调色。
         </p>
         <div class="title-actions">
           <button id="btn-start-open-world" class="btn btn-primary">进入开放世界（自由漫游）</button>
@@ -258,13 +256,9 @@ export class HudController {
         <div>
           开放世界：主线 ${ow.completedMissions.length}/6 · 街区 ${ow.discoveredDistricts.length}/5 · 支线 ${ow.sideQuestsDone} · 结局 ${endingCount}/3
           <span id="title-asset-progress" class="asset-progress"></span>
-          <span style="opacity:0.65;margin-left:8px;">Bicycle, Bus &amp; Bullhorn by Poly by Google (CC BY 3.0) · Van/Ambulance/Sedan by Kenney &amp; Quaternius (CC0)</span>
+          <span style="opacity:0.65;margin-left:8px;">Poly Haven HDRI/2K PBR (CC0) · Bicycle, Bus &amp; Bullhorn by Poly by Google (CC BY 3.0) · Van/Ambulance/Sedan by Kenney &amp; Quaternius (CC0)</span>
         </div>
         <div class="footer-controls">
-          <span>画质</span>
-          <button class="btn btn-sm ${q === 'low' ? 'btn-active' : ''}" data-quality="low" id="btn-q-low">低</button>
-          <button class="btn btn-sm ${q === 'medium' ? 'btn-active' : ''}" data-quality="medium" id="btn-q-medium">中</button>
-          <button class="btn btn-sm ${q === 'high' ? 'btn-active' : ''}" data-quality="high" id="btn-q-high">高</button>
           <button class="btn btn-sm ${save.settings.muted ? 'btn-active' : ''}" id="btn-toggle-mute">
             ${save.settings.muted ? '音效：关' : '音效：开'}
           </button>
@@ -303,16 +297,6 @@ export class HudController {
       if (next) {
         this.engine.startChapter('chapter-3');
       }
-    });
-
-    overlay.querySelectorAll<HTMLButtonElement>('[data-quality]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const tier = btn.dataset.quality as QualityTier;
-        this.engine.applyQuality(tier);
-        this.lastSaveSignature = '';
-        overlay.querySelectorAll('[data-quality]').forEach((b) => b.classList.remove('btn-active'));
-        btn.classList.add('btn-active');
-      });
     });
 
     overlay.querySelector('#btn-toggle-mute')?.addEventListener('click', (e) => {
@@ -503,7 +487,6 @@ export class HudController {
   private buildPauseModal(save: SaveData, snap: HudSnapshot): void {
     const backdrop = document.createElement('div');
     backdrop.className = 'modal-backdrop hud-interactive';
-    const q = save.settings.quality;
     const isOw = snap.entryMode === 'open_world';
     const todLabel = (t: HudSnapshot['timeOfDay']) =>
       t === 'morning' ? '清晨' : t === 'dusk' ? '黄昏' : '深夜';
@@ -515,19 +498,11 @@ export class HudController {
         ${
           isOw
             ? `<div class="setting-row">
-                <span>时段切换（光影 / 天空盒）</span>
+                <span>时段切换（光影 / HDR 天空盒）</span>
                 <button id="pause-time-btn" class="btn btn-sm btn-active">${todLabel(snap.timeOfDay)} → 切换</button>
               </div>`
             : ''
         }
-        <div class="setting-row">
-          <span>画质档位</span>
-          <div style="display:flex;gap:6px;">
-            <button class="btn btn-sm ${q === 'low' ? 'btn-active' : ''}" data-q="low">低</button>
-            <button class="btn btn-sm ${q === 'medium' ? 'btn-active' : ''}" data-q="medium">中</button>
-            <button class="btn btn-sm ${q === 'high' ? 'btn-active' : ''}" data-q="high">高</button>
-          </div>
-        </div>
         <div class="setting-row">
           <span>视角模式</span>
           <button id="pause-cam-btn" class="btn btn-sm ${save.settings.cameraMode === 'first' ? 'btn-active' : ''}">
@@ -576,13 +551,6 @@ export class HudController {
     backdrop.querySelector('#pause-time-btn')?.addEventListener('click', (e) => {
       const next = this.engine.cycleOpenWorldTimeOfDay();
       (e.currentTarget as HTMLButtonElement).textContent = `${todLabel(next)} → 切换`;
-    });
-    backdrop.querySelectorAll<HTMLButtonElement>('[data-q]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        this.engine.applyQuality(btn.dataset.q as QualityTier);
-        backdrop.querySelectorAll('[data-q]').forEach((b) => b.classList.remove('btn-active'));
-        btn.classList.add('btn-active');
-      });
     });
     backdrop.querySelector('#pause-cam-btn')?.addEventListener('click', (e) => {
       const next = this.engine.getSaveData().settings.cameraMode === 'first' ? 'third' : 'first';
@@ -689,12 +657,18 @@ export class HudController {
   private updateTitleProgress(snap: HudSnapshot): void {
     if (!this.titleAssetProgressEl) return;
     const { loaded, total } = snap.assetProgress;
+    const cin = snap.cinemaProgress;
     let text = '';
     if (total > 0 && loaded < total) {
       const pct = Math.min(99, Math.round((loaded / total) * 100));
-      text = ` · 素材加载中 ${loaded}/${total} (${pct}%)`;
+      text = ` · 核心素材 ${loaded}/${total} (${pct}%)`;
+    } else if (cin.total > 0 && !cin.ready) {
+      const pct = Math.min(99, Math.round((cin.loaded / cin.total) * 100));
+      text = ` · 电影画质包加载中 ${cin.loaded}/${cin.total} (${pct}%)`;
+    } else if (cin.ready) {
+      text = ' · 电影画质已就绪';
     } else if (total > 0) {
-      text = ' · 素材已就绪';
+      text = ' · 核心素材已就绪';
     }
     if (text !== this.lastAssetProgressText) {
       this.lastAssetProgressText = text;

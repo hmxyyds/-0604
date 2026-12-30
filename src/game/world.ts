@@ -20,6 +20,9 @@ import {
 } from './pbrLoader.ts';
 import { type Batch2PropHandles, loadBatch2WorldProps } from './worldProps.ts';
 import { buildOpenWorldLayer } from './openWorldBuilder.ts';
+import { type CinemaHdriSet, streamCinemaPack } from './cinemaAssets.ts';
+import { isSoftwareWebGL } from './cinemaPost.ts';
+import { createWetRoadPuddles } from './wetRoad.ts';
 
 export interface WorldHandles {
   root: THREE.Group;
@@ -156,13 +159,17 @@ export function buildWorld(
   const sky = createSkyDome();
   scene.add(sky.mesh);
 
-  // Cached real skyboxes (Poly Haven CC0 dawn, dusk & night) + PMREM metallic reflections
+  // Cached real skyboxes (core WebP fallback + progressive true linear Poly Haven CC0 HDRIs)
   let skyboxes: SkyboxPair = { dawn: null, dusk: null, night: null };
+  let cinemaHdrs: CinemaHdriSet = { morning: null, dusk: null, night: null };
+  const swRender = renderer ? isSoftwareWebGL(renderer) : false;
+  const wetRoad = createWetRoadPuddles(root, renderer);
   const openWorldLayer = buildOpenWorldLayer(textures);
   scene.add(openWorldLayer.group);
   let lastTod: TimeOfDay = 'morning';
   let lastBlackout = false;
   const pmrem = renderer ? new THREE.PMREMGenerator(renderer) : null;
+  if (pmrem) pmrem.compileEquirectangularShader();
   const envCache = new Map<string, THREE.Texture>();
   let envEnabled = true;
   const rebuildEnv = (key: string, topHex: number, horHex: number, botHex: number) => {
@@ -195,22 +202,24 @@ export function buildWorld(
     envMat.dispose();
   };
 
-  // Lighting rig
+  // Lighting rig (calibrated for true HDR IBL + cinematic morning-mist contrast)
   const hemiLight = new THREE.HemisphereLight(0xdbe4ef, 0x4b473e, 0.72);
   scene.add(hemiLight);
 
-  const sunLight = new THREE.DirectionalLight(0xfff0d4, 1.5);
+  const sunLight = new THREE.DirectionalLight(0xfff0d4, 1.65);
   sunLight.position.set(42, 62, 34);
   sunLight.castShadow = true;
-  sunLight.shadow.mapSize.set(1024, 1024);
+  const initShadowSize = swRender ? 1024 : 2048;
+  sunLight.shadow.mapSize.set(initShadowSize, initShadowSize);
   sunLight.shadow.camera.near = 10;
-  sunLight.shadow.camera.far = 155;
-  const sd = 30;
+  sunLight.shadow.camera.far = 165;
+  const sd = 34;
   sunLight.shadow.camera.left = -sd;
   sunLight.shadow.camera.right = sd;
   sunLight.shadow.camera.top = sd;
   sunLight.shadow.camera.bottom = -sd;
-  sunLight.shadow.bias = -0.0005;
+  sunLight.shadow.bias = -0.00035;
+  sunLight.shadow.normalBias = 0.028;
   scene.add(sunLight);
   scene.add(sunLight.target);
 
@@ -456,44 +465,82 @@ export function buildWorld(
       }
     } else if (box.kind === 'memorial_hall') {
       root.add(createTiledBox(box, graniteMat));
-      const plinth = new THREE.Mesh(new THREE.BoxGeometry(53, 1.7, 14), marbleMat);
-      plinth.position.set(0, 0.85, 48.2);
-      const frieze = new THREE.Mesh(new THREE.BoxGeometry(52.2, 0.9, 13.6), friezeMat);
+      const plinth = new THREE.Mesh(new THREE.BoxGeometry(53.4, 1.72, 14.4), marbleMat);
+      plinth.position.set(0, 0.86, 48.2);
+      plinth.receiveShadow = true;
+      const frieze = new THREE.Mesh(new THREE.BoxGeometry(52.4, 0.96, 13.8), friezeMat);
       frieze.position.set(0, box.height - 0.15, 48.2);
-      const soffit = new THREE.Mesh(new THREE.BoxGeometry(54.2, 0.35, 14.8), roofDarkMat);
-      soffit.position.set(0, box.height + 0.35, 48.2);
-      const cornice = new THREE.Mesh(new THREE.BoxGeometry(54.6, 1.45, 15.0), goldTileMat);
-      cornice.position.set(0, box.height + 1.15, 48.2);
-      root.add(plinth, frieze, soffit, cornice);
+      const soffit = new THREE.Mesh(new THREE.BoxGeometry(54.4, 0.36, 15.0), roofDarkMat);
+      soffit.position.set(0, box.height + 0.36, 48.2);
+      const cornice = new THREE.Mesh(new THREE.BoxGeometry(54.8, 1.48, 15.2), goldTileMat);
+      cornice.position.set(0, box.height + 1.16, 48.2);
+      const upperRoof = new THREE.Mesh(new THREE.BoxGeometry(50.6, 0.92, 12.2), goldTileMat);
+      upperRoof.position.set(0, box.height + 2.28, 48.2);
+      root.add(plinth, frieze, soffit, cornice, upperRoof);
 
-      const colGeo = new THREE.CylinderGeometry(0.5, 0.56, 8.2, 10);
-      const colBaseGeo = new THREE.BoxGeometry(1.42, 0.44, 1.42);
-      const colCapGeo = new THREE.BoxGeometry(1.42, 0.42, 1.42);
+      // Stepped stone dentil blocks along the north eave cornice
+      const dentilGeo = new THREE.BoxGeometry(0.46, 0.32, 0.42);
+      const dentilInst = new THREE.InstancedMesh(dentilGeo, marbleMat, 45);
+      for (let d = 0; d < 45; d++) {
+        dummy.position.set(-26.4 + d * 1.2, box.height + 0.14, 40.78);
+        dummy.rotation.set(0, 0, 0);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        dentilInst.setMatrixAt(d, dummy.matrix);
+      }
+      root.add(dentilInst);
+
+      // Fluted 16-segment marble columns with stepped plinth base, astragal necking ring & abacus capital
+      const colGeo = new THREE.CylinderGeometry(0.48, 0.56, 8.15, 16);
+      const colBaseGeo = new THREE.BoxGeometry(1.52, 0.46, 1.52);
+      const colTorusGeo = new THREE.CylinderGeometry(0.62, 0.68, 0.16, 16);
+      const colNeckGeo = new THREE.CylinderGeometry(0.55, 0.52, 0.16, 16);
+      const colCapGeo = new THREE.BoxGeometry(1.56, 0.44, 1.56);
       for (let cx = -20; cx <= 20; cx += 4) {
-        const cz = box.minZ - 0.25;
+        const cz = box.minZ - 0.32;
         const cBase = new THREE.Mesh(colBaseGeo, marbleMat);
-        cBase.position.set(cx, 1.92, cz);
+        cBase.position.set(cx, 1.94, cz);
+        const cTorus = new THREE.Mesh(colTorusGeo, marbleMat);
+        cTorus.position.set(cx, 2.24, cz);
         const col = new THREE.Mesh(colGeo, marbleMat);
-        col.position.set(cx, 6.22, cz);
+        col.position.set(cx, 6.26, cz);
         col.castShadow = true;
+        col.receiveShadow = true;
+        const cNeck = new THREE.Mesh(colNeckGeo, marbleMat);
+        cNeck.position.set(cx, 10.22, cz);
         const cCap = new THREE.Mesh(colCapGeo, marbleMat);
-        cCap.position.set(cx, 10.42, cz);
-        root.add(cBase, col, cCap);
+        cCap.position.set(cx, 10.48, cz);
+        root.add(cBase, cTorus, col, cNeck, cCap);
       }
 
-      // Dark bronze recessed window bays on east, west & north walls so facades read crisply
-      const winMat = new THREE.MeshStandardMaterial({ color: 0x2a313a, roughness: 0.32, metalness: 0.5 });
+      // Bronze-framed reflective glass windows with cross mullions catching HDR sky reflections
+      const frameMat = new THREE.MeshStandardMaterial({ color: 0x3b352c, roughness: 0.42, metalness: 0.65 });
+      const glassMat = new THREE.MeshStandardMaterial({ color: 0x1e2833, roughness: 0.12, metalness: 0.85 });
       for (const side of [-1, 1]) {
         for (const wz of [44.2, 48.2, 52.2]) {
-          const win = new THREE.Mesh(new THREE.BoxGeometry(0.18, 4.2, 2.2), winMat);
-          win.position.set(side * (box.maxX + 0.04), 5.6, wz);
-          root.add(win);
+          const xFace = side * (box.maxX + 0.05);
+          const win = new THREE.Mesh(new THREE.BoxGeometry(0.16, 4.2, 2.25), glassMat);
+          win.position.set(xFace, 5.6, wz);
+          const mullV = new THREE.Mesh(new THREE.BoxGeometry(0.24, 4.4, 0.14), frameMat);
+          mullV.position.set(xFace, 5.6, wz);
+          const mullH = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.14, 2.45), frameMat);
+          mullH.position.set(xFace, 5.9, wz);
+          const sill = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.2, 2.6), marbleMat);
+          sill.position.set(xFace, 3.42, wz);
+          root.add(win, mullV, mullH, sill);
         }
       }
       for (let wx = -18; wx <= 18; wx += 6) {
-        const win = new THREE.Mesh(new THREE.BoxGeometry(2.6, 4.2, 0.18), winMat);
-        win.position.set(wx, 5.6, box.minZ - 0.02);
-        root.add(win);
+        const zFace = box.minZ - 0.02;
+        const win = new THREE.Mesh(new THREE.BoxGeometry(2.65, 4.2, 0.16), glassMat);
+        win.position.set(wx, 5.6, zFace);
+        const mullV = new THREE.Mesh(new THREE.BoxGeometry(0.14, 4.4, 0.24), frameMat);
+        mullV.position.set(wx, 5.6, zFace);
+        const mullH = new THREE.Mesh(new THREE.BoxGeometry(2.85, 0.14, 0.24), frameMat);
+        mullH.position.set(wx, 5.9, zFace);
+        const sill = new THREE.Mesh(new THREE.BoxGeometry(3.0, 0.2, 0.34), marbleMat);
+        sill.position.set(wx, 3.42, zFace);
+        root.add(win, mullV, mullH, sill);
       }
     } else if (box.kind === 'monument') {
       const step1 = new THREE.Mesh(new THREE.BoxGeometry(15.2, 0.72, 15.2), marbleMat);
@@ -722,6 +769,16 @@ export function buildWorld(
     lampPositions.length,
   );
   const haloGroup = new THREE.Group();
+  const lampConeMat = new THREE.MeshBasicMaterial({
+    color: 0xffc97a,
+    transparent: true,
+    opacity: 0.0,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const lampConeGeo = new THREE.ConeGeometry(3.8, 7.6, 12, 1, true);
+  const lampConeInst = new THREE.InstancedMesh(lampConeGeo, lampConeMat, lampPositions.length);
   lampPositions.forEach(([x, z], i) => {
     dummy.position.set(x, 3.8, z);
     dummy.rotation.set(0, 0, 0);
@@ -733,12 +790,16 @@ export function buildWorld(
     dummy.updateMatrix();
     lampBulbInst.setMatrixAt(i, dummy.matrix);
 
+    dummy.position.set(x, 3.85, z);
+    dummy.updateMatrix();
+    lampConeInst.setMatrixAt(i, dummy.matrix);
+
     const halo = new THREE.Sprite(lampHaloMat);
     halo.position.set(x, 7.65, z);
     halo.scale.set(6.2, 6.2, 1);
     haloGroup.add(halo);
   });
-  root.add(lampPoleInst, lampBulbInst, haloGroup);
+  root.add(lampPoleInst, lampBulbInst, lampConeInst, haloGroup);
   fallback.lampPoles.push(lampPoleInst, lampBulbInst);
 
   const streetLights: THREE.PointLight[] = [];
@@ -901,19 +962,22 @@ export function buildWorld(
     interactableMarkers.set(def.id, { group, ring, beacon });
   }
 
-  // Real 1024px WebP PBR textures (with seamless procedural fallback at frame 0)
+  // Real PBR textures: instant core WebP first, then progressive 2K cinema PBR + AO + true linear HDRI
   const pbrTargets: PbrMaterialTarget[] = [
-    { material: groundMat, baseName: 'square_paver', repeatX: 45, repeatY: 33, normalScale: 0.35, skipNormalOnLow: true },
-    { material: roadMat, baseName: 'asphalt_road', repeatX: 28, repeatY: 3, normalScale: 0.6, skipNormalOnLow: true },
-    { material: redWallMat, baseName: 'red_wall', repeatX: 4, repeatY: 1, normalScale: 0.65 },
-    { material: hutongMat, baseName: 'hutong_brick', repeatX: 3, repeatY: 1.5, normalScale: 0.85 },
-    { material: goldTileMat, baseName: 'gold_tile', repeatX: 8, repeatY: 3, normalScale: 0.7 },
-    { material: marbleMat, baseName: 'white_marble_pillar', repeatX: 2, repeatY: 1, normalScale: 0.45, skipNormalOnLow: true },
-    { material: graniteMat, baseName: 'granite_steps', repeatX: 2, repeatY: 2, normalScale: 0.4, skipNormalOnLow: true },
-    { material: barricadeMat, baseName: 'concrete_barricade', repeatX: 1, repeatY: 1, normalScale: 0.65 },
-    { material: boardMat, baseName: 'poster_paper_text', repeatX: 1, repeatY: 1, normalScale: 0.3 },
+    { material: groundMat, baseName: 'square_paver', repeatX: 42, repeatY: 31, normalScale: 0.75, skipNormalOnLow: true },
+    { material: roadMat, baseName: 'asphalt_road', repeatX: 28, repeatY: 3, normalScale: 0.95, skipNormalOnLow: true },
+    { material: redWallMat, baseName: 'red_wall', repeatX: 4, repeatY: 1, normalScale: 0.85 },
+    { material: hutongMat, baseName: 'hutong_brick', repeatX: 3, repeatY: 1.5, normalScale: 1.05 },
+    { material: goldTileMat, baseName: 'gold_tile', repeatX: 8, repeatY: 3, normalScale: 0.75 },
+    { material: marbleMat, baseName: 'white_marble_pillar', repeatX: 2, repeatY: 1, normalScale: 0.65, skipNormalOnLow: true },
+    { material: graniteMat, baseName: 'granite_steps', repeatX: 2, repeatY: 2, normalScale: 0.72, skipNormalOnLow: true },
+    { material: barricadeMat, baseName: 'concrete_barricade', repeatX: 1, repeatY: 1, normalScale: 0.85 },
+    { material: boardMat, baseName: 'poster_paper_text', repeatX: 1, repeatY: 1, normalScale: 0.35 },
   ];
-  let currentTier: QualityTier = 'medium';
+  groundMat.roughness = 0.74;
+  roadMat.roughness = 0.66;
+  roadMat.metalness = 0.14;
+  let currentTier: QualityTier = 'high';
   let glbCrowd: CrowdGlbCluster | null = null;
   let extraPropsGroup: THREE.Group | null = null;
 
@@ -943,6 +1007,7 @@ export function buildWorld(
   let crowdSkip = false;
   let crowdAccumDt = 0;
   const updateCrowdSway = (time: number, dt = 0.016) => {
+    wetRoad.update(time);
     if (glbCrowd && glbCrowd.root.visible) {
       crowdAccumDt += dt;
       crowdSkip = !crowdSkip;
@@ -998,9 +1063,12 @@ export function buildWorld(
   const applyTimeOfDay = (tod: TimeOfDay, blackout: boolean) => {
     lastTod = tod;
     lastBlackout = blackout;
+    wetRoad.setTimeOfDay(tod, blackout);
     if (tod === 'morning') {
-      if (skyboxes.dawn) {
-        scene.background = skyboxes.dawn;
+      const hdr = cinemaHdrs.morning;
+      const bgTex = hdr ?? skyboxes.dawn;
+      if (bgTex) {
+        scene.background = bgTex;
         sky.mesh.visible = false;
       } else {
         scene.background = null;
@@ -1012,25 +1080,29 @@ export function buildWorld(
         sky.uniforms.uSunColor.value.setHex(0xfff1cc);
         sky.uniforms.uSunGlow.value = 1.0;
       }
-      scene.fog = new THREE.FogExp2(0xc8c0b2, 0.0064);
-      sunLight.color.setHex(0xfff1d6);
-      sunLight.intensity = 1.75;
-      sunLight.position.set(42, 58, 34);
-      hemiLight.color.setHex(0xdde9f7);
-      hemiLight.groundColor.setHex(0x5d564b);
-      hemiLight.intensity = 0.85;
-      fillLight.intensity = 0.4;
+      scene.fog = new THREE.FogExp2(0xc9c4ba, 0.0068);
+      sunLight.color.setHex(0xffe9c7);
+      sunLight.intensity = 2.05;
+      sunLight.position.set(52, 42, 34);
+      hemiLight.color.setHex(0xd4e4f7);
+      hemiLight.groundColor.setHex(0x524c44);
+      hemiLight.intensity = 0.78;
+      fillLight.color.setHex(0x88a8cf);
+      fillLight.intensity = 0.44;
       lampHeadMaterial.color.setHex(0x9ea09b);
       lampHaloMat.opacity = 0.0;
+      lampConeMat.opacity = 0.0;
       monumentUplight.intensity = 0;
       gateGlows.forEach((g) => (g.visible = false));
       dustMat.color.setHex(0xede4d0);
-      dustMat.opacity = 0.32;
+      dustMat.opacity = 0.36;
       streetLights.forEach((l) => (l.intensity = 0));
-      applyEnvFromEquirect('eq-morning', skyboxes.dawn, 0x5c89b8, 0xd8cbb6, 0x5c564a);
+      applyEnvFromEquirect(hdr ? 'hdr-morning' : 'eq-morning', bgTex, 0x5c89b8, 0xd8cbb6, 0x5c564a);
     } else if (tod === 'dusk') {
-      if (skyboxes.dusk) {
-        scene.background = skyboxes.dusk;
+      const hdr = cinemaHdrs.dusk;
+      const bgTex = hdr ?? skyboxes.dusk;
+      if (bgTex) {
+        scene.background = bgTex;
         sky.mesh.visible = false;
       } else {
         scene.background = null;
@@ -1042,27 +1114,31 @@ export function buildWorld(
         sky.uniforms.uSunColor.value.setHex(0xffb870);
         sky.uniforms.uSunGlow.value = 1.25;
       }
-      scene.fog = new THREE.FogExp2(0x82604c, 0.0086);
-      sunLight.color.setHex(0xffb370);
-      sunLight.intensity = 1.48;
-      sunLight.position.set(-55, 22, -18);
-      hemiLight.color.setHex(0xbe9a84);
-      hemiLight.groundColor.setHex(0x463a33);
-      hemiLight.intensity = 0.78;
-      fillLight.intensity = 0.36;
+      scene.fog = new THREE.FogExp2(0x7d5d4a, 0.0088);
+      sunLight.color.setHex(0xffae64);
+      sunLight.intensity = 1.65;
+      sunLight.position.set(-58, 19, -16);
+      hemiLight.color.setHex(0xc49c82);
+      hemiLight.groundColor.setHex(0x3d332d);
+      hemiLight.intensity = 0.72;
+      fillLight.color.setHex(0x788eb5);
+      fillLight.intensity = 0.38;
       lampHeadMaterial.color.setHex(blackout ? 0x262421 : 0xffd58f);
-      lampHaloMat.opacity = blackout ? 0.0 : 0.62;
-      monumentUplight.intensity = blackout ? 0 : 12;
+      lampHaloMat.opacity = blackout ? 0.0 : 0.68;
+      lampConeMat.opacity = blackout ? 0.0 : 0.055;
+      monumentUplight.intensity = blackout ? 0 : 14;
       gateGlows.forEach((g) => (g.visible = !blackout));
       dustMat.color.setHex(0xf2cfa2);
-      dustMat.opacity = 0.36;
-      streetLights.forEach((l) => (l.intensity = blackout ? 0 : 14));
-      applyEnvFromEquirect('eq-dusk', skyboxes.dusk, 0x37415c, 0xcc8858, 0x38302a);
+      dustMat.opacity = 0.38;
+      streetLights.forEach((l) => (l.intensity = blackout ? 0 : 18));
+      applyEnvFromEquirect(hdr ? 'hdr-dusk' : 'eq-dusk', bgTex, 0x37415c, 0xcc8858, 0x38302a);
     } else {
+      const hdr = cinemaHdrs.night;
+      const bgTex = hdr ?? skyboxes.night;
       const top = blackout ? 0x090d16 : 0x131b30;
       const hor = blackout ? 0x151b28 : 0x313c57;
-      if (skyboxes.night && !blackout) {
-        scene.background = skyboxes.night;
+      if (bgTex && !blackout) {
+        scene.background = bgTex;
         sky.mesh.visible = false;
       } else {
         scene.background = null;
@@ -1074,29 +1150,40 @@ export function buildWorld(
         sky.uniforms.uSunColor.value.setHex(0xa8bce0);
         sky.uniforms.uSunGlow.value = blackout ? 0.25 : 0.62;
       }
-      scene.fog = new THREE.FogExp2(hor, blackout ? 0.014 : 0.0096);
-      // Raised moonlight & hemisphere intensity + sky_night envMap so olive tanks never turn pitch-black
+      scene.fog = new THREE.FogExp2(hor, blackout ? 0.014 : 0.0094);
       sunLight.color.setHex(0x9fb8e0);
-      sunLight.intensity = blackout ? 0.56 : 1.12;
+      sunLight.intensity = blackout ? 0.56 : 1.18;
       sunLight.position.set(25, 48, 22);
       hemiLight.color.setHex(blackout ? 0x3b4a64 : 0x677ea4);
       hemiLight.groundColor.setHex(0x282d38);
       hemiLight.intensity = blackout ? 0.62 : 0.94;
-      fillLight.intensity = blackout ? 0.34 : 0.54;
+      fillLight.color.setHex(0x7c96bf);
+      fillLight.intensity = blackout ? 0.34 : 0.56;
       lampHeadMaterial.color.setHex(blackout ? 0x1e1f22 : 0xffe0a4);
-      lampHaloMat.opacity = blackout ? 0.0 : 0.72;
-      monumentUplight.intensity = blackout ? 0 : 18;
+      lampHaloMat.opacity = blackout ? 0.0 : 0.78;
+      lampConeMat.opacity = blackout ? 0.0 : 0.095;
+      monumentUplight.intensity = blackout ? 0 : 22;
       gateGlows.forEach((g) => (g.visible = !blackout));
       dustMat.color.setHex(0xaab5c7);
-      dustMat.opacity = blackout ? 0.18 : 0.28;
-      streetLights.forEach((l) => (l.intensity = blackout ? 0 : 22));
-      applyEnvFromEquirect(blackout ? 'eq-night-blk' : 'eq-night', skyboxes.night, top, hor, 0x202530);
+      dustMat.opacity = blackout ? 0.18 : 0.3;
+      streetLights.forEach((l) => (l.intensity = blackout ? 0 : 26));
+      applyEnvFromEquirect(blackout ? 'eq-night-blk' : hdr ? 'hdr-night' : 'eq-night', bgTex, top, hor, 0x202530);
     }
   };
 
   void loadEquirectSkyboxes().then((pair) => {
     skyboxes = pair;
     applyTimeOfDay(lastTod, lastBlackout);
+  });
+
+  void streamCinemaPack({
+    root,
+    renderer,
+    targets: pbrTargets,
+    onHdrReady: (hdrs) => {
+      cinemaHdrs = hdrs;
+      applyTimeOfDay(lastTod, lastBlackout);
+    },
   });
 
   const applyQuality = (tier: QualityTier) => {
@@ -1122,7 +1209,7 @@ export function buildWorld(
       crowdHairInst.visible = false;
       crowdShadowInst.visible = false;
     }
-    const size = tier === 'high' ? 1024 : 512;
+    const size = swRender ? 1024 : tier === 'high' ? 2048 : 1024;
     if (enableShadows && sunLight.shadow.mapSize.x !== size) {
       sunLight.shadow.mapSize.set(size, size);
       sunLight.shadow.map?.dispose();
@@ -1150,8 +1237,8 @@ export function buildWorld(
     const sx = Math.round(x);
     const sz = Math.round(z);
     if (sunLight.target.position.x === sx && sunLight.target.position.z === sz) return;
-    if (lastTod === 'morning') sunOffset.set(42, 58, 34);
-    else if (lastTod === 'dusk') sunOffset.set(-55, 22, -18);
+    if (lastTod === 'morning') sunOffset.set(52, 42, 34);
+    else if (lastTod === 'dusk') sunOffset.set(-58, 19, -16);
     else sunOffset.set(25, 48, 22);
     sunLight.target.position.set(sx, 0, sz);
     sunLight.position.set(sx + sunOffset.x, sunOffset.y, sz + sunOffset.z);

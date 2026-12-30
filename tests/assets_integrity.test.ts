@@ -568,3 +568,35 @@ describe('first-person camera controller', () => {
     expect(cam.fov).toBeGreaterThanOrEqual(79.5);
   });
 });
+
+describe('cinema PBR asset pack integrity', () => {
+  it('ships all 3 Poly Haven CC0 HDRIs and 7 complete 4-map 2K PBR sets under public/cinema', () => {
+    const cinemaDir = path.resolve(process.cwd(), 'public/cinema');
+    for (const hdr of ['morning.hdr', 'dusk.hdr', 'night.hdr']) {
+      const p = path.join(cinemaDir, 'hdri', hdr);
+      expect(fs.existsSync(p), `missing ${p}`).toBe(true);
+      const buf = fs.readFileSync(p);
+      // Radiance RGBE HDR header check
+      expect(buf.toString('ascii', 0, 10)).toMatch(/^#\?RADIANCE/);
+      expect(buf.length).toBeGreaterThan(500_000);
+    }
+
+    const bases = [
+      'asphalt_road',
+      'square_paver',
+      'hutong_brick',
+      'red_wall',
+      'white_marble_pillar',
+      'granite_steps',
+      'concrete_barricade',
+    ];
+    for (const base of bases) {
+      for (const suffix of ['albedo', 'normal', 'roughness', 'ao']) {
+        const p = path.join(cinemaDir, 'textures', `${base}_${suffix}.webp`);
+        expect(fs.existsSync(p), `missing ${p}`).toBe(true);
+        const stat = fs.statSync(p);
+        expect(stat.size, `${p} unexpectedly small`).toBeGreaterThan(8_000);
+      }
+    }
+  });
+});

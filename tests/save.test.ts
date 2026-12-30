@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   createDefaultSave,
+  detectDefaultQuality,
   loadSave,
   recordChapterOutcome,
   saveGame,
@@ -25,6 +26,7 @@ function makeMemoryStorage() {
 describe('save system', () => {
   it('returns default save when storage is empty or corrupted', () => {
     const storage = makeMemoryStorage();
+    expect(detectDefaultQuality()).toBe('high');
     expect(loadSave(storage, 'high').unlockedChapters).toEqual(['chapter-1']);
 
     storage.setItem(SAVE_STORAGE_KEY, '{broken-json');
