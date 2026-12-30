@@ -1,0 +1,50 @@
+import { describe, expect, it } from 'vitest';
+import { INITIAL_BARRICADES, STATIC_COLLIDERS } from '../src/game/constants.ts';
+import {
+  findNearestVaultableBarricade,
+  hasLineOfSight,
+  isInHutong,
+  resolveCircleCollisions,
+} from '../src/game/physics.ts';
+
+describe('physics and tank exclusion', () => {
+  it('blocks tanks from entering narrow west and east hutong zones while letting students pass', () => {
+    const all = [...STATIC_COLLIDERS, ...INITIAL_BARRICADES];
+    const studentPos = resolveCircleCollisions(-48, 4.0, 0.45, all, {
+      isTank: false,
+      allowVaultBypass: false,
+    });
+    expect(studentPos.x).toBeLessThan(-40);
+    expect(isInHutong(studentPos.x, studentPos.z)).toBe(true);
+
+    const tankAttempt = resolveCircleCollisions(-42, 4.0, 2.35, all, {
+      isTank: true,
+      allowVaultBypass: false,
+    });
+    expect(tankAttempt.x).toBeGreaterThanOrEqual(-36.5 + 2.35 - 0.05);
+  });
+
+  it('pushes characters out of solid monument and city walls', () => {
+    const pushed = resolveCircleCollisions(0, 15, 0.5, STATIC_COLLIDERS, {
+      isTank: false,
+      allowVaultBypass: false,
+    });
+    const insideMonument = pushed.x > -4.2 && pushed.x < 4.2 && pushed.z > 12.6 && pushed.z < 21.0;
+    expect(insideMonument).toBe(false);
+  });
+
+  it('detects line of sight blocked by hutong walls and monument core', () => {
+    expect(hasLineOfSight(0, 2, 0, 26, STATIC_COLLIDERS)).toBe(false);
+    expect(hasLineOfSight(-10, -22, 10, -22, STATIC_COLLIDERS)).toBe(true);
+    expect(hasLineOfSight(-54, 4, -30, 4, STATIC_COLLIDERS)).toBe(true);
+    expect(hasLineOfSight(-62, 0, -45, -2, STATIC_COLLIDERS)).toBe(false);
+  });
+
+  it('finds nearby vaultable barricade for Space vaulting', () => {
+    const found = findNearestVaultableBarricade(0, -13.6, 2.0, INITIAL_BARRICADES);
+    expect(found?.id).toBe('bar-5');
+
+    const none = findNearestVaultableBarricade(0, 0, 2.0, INITIAL_BARRICADES);
+    expect(none).toBeNull();
+  });
+});

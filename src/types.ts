@@ -1,0 +1,183 @@
+export type QualityTier = 'low' | 'medium' | 'high';
+
+export type TimeOfDay = 'morning' | 'dusk' | 'night';
+
+export type ChapterId = 'chapter-1' | 'chapter-2' | 'chapter-3';
+
+export type EndingType = 'peaceful_exit' | 'held_out' | 'arrested';
+
+export type GameMode = 'title' | 'playing' | 'paused' | 'ended';
+
+export type WantedLevel = 0 | 1 | 2 | 3 | 4 | 5;
+
+export interface Vec2 {
+  x: number;
+  z: number;
+}
+
+export interface Aabb2D {
+  id: string;
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  height: number;
+  blocksSight: boolean;
+  /** True for low barricades the player can Space-vault and tanks can crush */
+  vaultable?: boolean;
+  /** True for non-permanent roadblocks tanks can crush through */
+  crushable?: boolean;
+  /** True for hutong/alley walls or tight corridors tanks must stay out of */
+  tankOnly?: boolean;
+  kind:
+    | 'city_wall'
+    | 'gatehouse'
+    | 'memorial_hall'
+    | 'monument'
+    | 'hutong'
+    | 'barricade'
+    | 'camp_tent'
+    | 'tank_blocker'
+    | 'boundary';
+}
+
+export interface SafeZone {
+  id: string;
+  label: string;
+  x: number;
+  z: number;
+  radius: number;
+  kind: 'underpass' | 'crowd' | 'camp';
+}
+
+export interface InteractableDef {
+  id: string;
+  label: string;
+  actionLabel: string;
+  kind: 'poster' | 'speech' | 'supply_pickup' | 'supply_drop' | 'jacket_swap' | 'burn_barricade' | 'exit_gate';
+  x: number;
+  z: number;
+  radius: number;
+  holdSeconds: number;
+  chapterIds?: ChapterId[];
+  oneTime?: boolean;
+}
+
+export interface ChapterProgress {
+  completed: boolean;
+  bestMomentum: number;
+  bestSurvivalSeconds: number;
+  bestTimeSeconds: number | null;
+}
+
+export interface SaveData {
+  version: number;
+  unlockedChapters: ChapterId[];
+  lastChapterId: ChapterId;
+  progress: Record<ChapterId, ChapterProgress>;
+  unlockedEndings: EndingType[];
+  settings: {
+    quality: QualityTier;
+    sensitivity: number;
+    muted: boolean;
+  };
+}
+
+export interface ObjectiveStatus {
+  id: string;
+  label: string;
+  done: boolean;
+  progressText?: string;
+}
+
+export interface ChapterDef {
+  id: ChapterId;
+  index: number;
+  title: string;
+  subtitle: string;
+  timeOfDay: TimeOfDay;
+  startWantedHeat: number;
+  minWantedFloor: WantedLevel;
+  targetMomentum: number;
+  survivalTargetSeconds: number | null;
+  playerSpawn: Vec2;
+  playerYaw: number;
+  initialGuards: number;
+  initialBatonGuards: number;
+  initialApcs: number;
+  initialTanks: number;
+  summary: string;
+  objectiveSummary: string;
+  briefing: string;
+  spawnTearGasOnStart?: boolean;
+}
+
+export interface EndingInfo {
+  type: EndingType;
+  title: string;
+  subtitle: string;
+  detail: string;
+}
+
+export interface HudPrompt {
+  id: string;
+  label: string;
+  actionLabel: string;
+  kind: InteractableDef['kind'];
+  progress: number;
+  isRadical: boolean;
+  cooldownLeft: number;
+}
+
+export interface MinimapEntity {
+  x: number;
+  z: number;
+  kind: 'player' | 'guard' | 'baton' | 'apc' | 'tank' | 'objective' | 'underpass' | 'jacket' | 'crowd' | 'gas' | 'camp';
+  yaw?: number;
+  alerted?: boolean;
+}
+
+export interface HudSnapshot {
+  mode: GameMode;
+  chapter: ChapterDef;
+  hp: number;
+  maxHp: number;
+  stamina: number;
+  maxStamina: number;
+  wantedLevel: WantedLevel;
+  wantedHeat: number;
+  wantedSpotted: boolean;
+  wantedCooldownRatio: number;
+  momentum: number;
+  targetMomentum: number;
+  elapsedSeconds: number;
+  survivalRemaining: number | null;
+  isCrouching: boolean;
+  isHiddenInCrowd: boolean;
+  isInUnderpass: boolean;
+  isCarryingSupply: boolean;
+  isInTearGas: boolean;
+  isBlackout: boolean;
+  hitFlash: number;
+  gasIntensity: number;
+  statusBanner: string | null;
+  objectives: ObjectiveStatus[];
+  prompt: HudPrompt | null;
+  minimap: MinimapEntity[];
+  ending: {
+    info: EndingInfo;
+    momentum: number;
+    elapsedSeconds: number;
+    maxWanted: WantedLevel;
+    tankEvadeSeconds: number;
+    isNewBest: boolean;
+  } | null;
+  fpsEstimate: number;
+  disguiseActive: boolean;
+}
+
+export interface WorldInteractableState {
+  def: InteractableDef;
+  completed: boolean;
+  cooldown: number;
+}

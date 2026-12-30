@@ -1,0 +1,708 @@
+import { CHAPTERS, getNextChapterId } from '../game/chapters.ts';
+import {
+  ROAD_BOUNDS,
+  STATIC_COLLIDERS,
+  WORLD_BOUNDS,
+} from '../game/constants.ts';
+import type { GameEngine } from '../game/engine.ts';
+import type {
+  ChapterId,
+  HudSnapshot,
+  MinimapEntity,
+  QualityTier,
+  SaveData,
+} from '../types.ts';
+
+function formatTime(sec: number): string {
+  const s = Math.max(0, Math.floor(sec));
+  const m = Math.floor(s / 60);
+  const rem = s % 60;
+  return `${m}:${rem.toString().padStart(2, '0')}`;
+}
+
+export class HudController {
+  private root: HTMLElement;
+  private engine: GameEngine;
+  private selectedChapter: ChapterId;
+  private portraitDismissed = false;
+  private lastMode: HudSnapshot['mode'] | null = null;
+  private lastSaveSignature = '';
+  private lastPortraitShown = false;
+
+  // Cached playing HUD references (avoid rebuilding DOM every frame)
+  private fxHit: HTMLDivElement | null = null;
+  private fxGas: HTMLDivElement | null = null;
+  private hpFill: HTMLDivElement | null = null;
+  private hpVal: HTMLSpanElement | null = null;
+  private staminaFill: HTMLDivElement | null = null;
+  private staminaVal: HTMLSpanElement | null = null;
+  private momFill: HTMLDivElement | null = null;
+  private momVal: HTMLSpanElement | null = null;
+  private statusPills: HTMLDivElement | null = null;
+  private objList: HTMLDivElement | null = null;
+  private countdownEl: HTMLDivElement | null = null;
+  private bannerEl: HTMLDivElement | null = null;
+  private starEls: HTMLSpanElement[] = [];
+  private minimapCanvas: HTMLCanvasElement | null = null;
+  private interactWrap: HTMLButtonElement | null = null;
+  private interactTitle: HTMLDivElement | null = null;
+  private interactAction: HTMLDivElement | null = null;
+  private interactBar: HTMLDivElement | null = null;
+  private crouchBtn: HTMLButtonElement | null = null;
+  private touchInteractBtn: HTMLButtonElement | null = null;
+
+  constructor(root: HTMLElement, engine: GameEngine) {
+    this.root = root;
+    this.engine = engine;
+    this.selectedChapter = engine.getSaveData().lastChapterId;
+    window.addEventListener('resize', this.handleOrientationCheck);
+  }
+
+  private handleOrientationCheck = (): void => {
+    const shouldShow = this.shouldShowRotatePrompt();
+    if (shouldShow !== this.lastPortraitShown) {
+      this.lastPortraitShown = shouldShow;
+      const existing = this.root.querySelector('.rotate-banner');
+      if (shouldShow && !existing) {
+        this.root.appendChild(this.createRotateBanner());
+      } else if (!shouldShow && existing) {
+        existing.remove();
+      }
+    }
+  };
+
+  private shouldShowRotatePrompt(): boolean {
+    if (this.portraitDismissed) return false;
+    return window.innerHeight > window.innerWidth * 1.08 && window.innerWidth < 760;
+  }
+
+  private createRotateBanner(): HTMLElement {
+    const el = document.createElement('div');
+    el.className = 'rotate-banner hud-interactive';
+    el.innerHTML = `
+      <div class="rotate-icon"></div>
+      <div style="font-size:17px;font-weight:700;">建议横屏游玩</div>
+      <div style="font-size:13px;color:var(--ink-muted);max-width:260px;">
+        旋转手机至横屏可获得完整长安街视野与左手摇杆 / 右手滑屏镜头体验。
+      </div>
+      <button id="dismiss-rotate-btn" class="btn btn-primary btn-sm">仍要竖屏继续</button>
+    `;
+    el.querySelector('#dismiss-rotate-btn')?.addEventListener('click', () => {
+      this.portraitDismissed = true;
+      this.lastPortraitShown = false;
+      el.remove();
+    });
+    return el;
+  }
+
+  public render(snap: HudSnapshot, save: SaveData): void {
+    const saveSig = `${save.unlockedChapters.join(',')}|${save.unlockedEndings.join(',')}|${save.settings.quality}|${save.settings.muted}|${save.settings.sensitivity.toFixed(1)}`;
+    const needsRebuild = snap.mode !== this.lastMode || (snap.mode !== 'playing' && saveSig !== this.lastSaveSignature);
+
+    if (needsRebuild) {
+      this.lastMode = snap.mode;
+      this.lastSaveSignature = saveSig;
+      this.clearCachedRefs();
+      this.root.innerHTML = '';
+
+      if (snap.mode === 'title') {
+        this.buildTitleScreen(save);
+      } else if (snap.mode === 'playing') {
+        this.buildPlayingHud(save);
+      } else if (snap.mode === 'paused') {
+        this.buildPlayingHud(save);
+        this.buildPauseModal(save, snap);
+      } else if (snap.mode === 'ended') {
+        this.buildEndingModal(snap, save);
+      }
+
+      this.lastPortraitShown = this.shouldShowRotatePrompt();
+      if (this.lastPortraitShown) {
+        this.root.appendChild(this.createRotateBanner());
+      }
+    }
+
+    if (snap.mode === 'playing' || snap.mode === 'paused') {
+      this.updatePlayingHud(snap);
+    }
+  }
+
+  private clearCachedRefs(): void {
+    this.fxHit = null;
+    this.fxGas = null;
+    this.hpFill = null;
+    this.hpVal = null;
+    this.staminaFill = null;
+    this.staminaVal = null;
+    this.momFill = null;
+    this.momVal = null;
+    this.statusPills = null;
+    this.objList = null;
+    this.countdownEl = null;
+    this.bannerEl = null;
+    this.starEls = [];
+    this.minimapCanvas = null;
+    this.interactWrap = null;
+    this.interactTitle = null;
+    this.interactAction = null;
+    this.interactBar = null;
+    this.crouchBtn = null;
+    this.touchInteractBtn = null;
+  }
+
+  private buildTitleScreen(save: SaveData): void {
+    const overlay = document.createElement('div');
+    overlay.className = 'screen-overlay hud-interactive';
+
+    const unlocked = new Set(save.unlockedChapters);
+    if (!unlocked.has(this.selectedChapter)) {
+      this.selectedChapter = save.unlockedChapters[0] ?? 'chapter-1';
+    }
+
+    const cardsHtml = CHAPTERS.map((ch) => {
+      const isUnlocked = unlocked.has(ch.id);
+      const prog = save.progress[ch.id];
+      const badge = prog.completed ? '已通关' : isUnlocked ? '可游玩' : '未解锁';
+      const timeLabel = prog.bestTimeSeconds ? `最快 ${formatTime(prog.bestTimeSeconds)}` : `目标声势 ${ch.targetMomentum}`;
+      return `
+        <button
+          class="chapter-card ${this.selectedChapter === ch.id ? 'selected' : ''}"
+          data-chapter="${ch.id}"
+          id="btn-select-${ch.id}"
+          ${isUnlocked ? '' : 'disabled'}
+        >
+          <div class="chapter-meta">
+            <span>${ch.subtitle}</span>
+            <span>${badge}</span>
+          </div>
+          <div class="chapter-title">${ch.title}</div>
+          <div class="chapter-desc">${ch.summary}</div>
+          <div class="chapter-stats">
+            <span>最佳声势 ${prog.bestMomentum}</span>
+            <span>${timeLabel}</span>
+          </div>
+        </button>
+      `;
+    }).join('');
+
+    const q = save.settings.quality;
+    const endingCount = save.unlockedEndings.length;
+
+    overlay.innerHTML = `
+      <div class="title-top">
+        <div class="title-kicker">3D Web Demo · 本地自动存档</div>
+        <h1 class="title-heading">长安街突围</h1>
+        <p class="title-sub">
+          第三人称街区潜行与通缉躲避 Demo。在红墙、长安街、胡同窄巷与地下通道之间周旋——坦克无法驶入窄巷。支持手机横屏触控与桌面键鼠。
+        </p>
+        <div class="title-actions">
+          <button id="btn-start-game" class="btn btn-primary">进入选中关卡</button>
+          <button id="btn-unlock-all" class="btn btn-sm">Demo 直跳：第 3 关坦克突围</button>
+        </div>
+      </div>
+
+      <div class="chapter-strip">${cardsHtml}</div>
+
+      <div class="title-footer">
+        <div>已解锁结局：${endingCount}/3 · 操控：WASD/左摇杆 · Shift 奔跑 · Space 翻越 · C 蹲下 · E 互动</div>
+        <div class="footer-controls">
+          <span>画质</span>
+          <button class="btn btn-sm ${q === 'low' ? 'btn-active' : ''}" data-quality="low" id="btn-q-low">低</button>
+          <button class="btn btn-sm ${q === 'medium' ? 'btn-active' : ''}" data-quality="medium" id="btn-q-medium">中</button>
+          <button class="btn btn-sm ${q === 'high' ? 'btn-active' : ''}" data-quality="high" id="btn-q-high">高</button>
+          <button class="btn btn-sm ${save.settings.muted ? 'btn-active' : ''}" id="btn-toggle-mute">
+            ${save.settings.muted ? '音效：关' : '音效：开'}
+          </button>
+          <button class="btn btn-sm btn-danger" id="btn-reset-save">重置存档</button>
+        </div>
+      </div>
+    `;
+
+    overlay.querySelectorAll<HTMLButtonElement>('.chapter-card').forEach((card) => {
+      card.addEventListener('click', () => {
+        const id = card.dataset.chapter as ChapterId;
+        this.selectedChapter = id;
+        overlay.querySelectorAll('.chapter-card').forEach((c) => c.classList.remove('selected'));
+        card.classList.add('selected');
+      });
+      card.addEventListener('dblclick', () => {
+        const id = card.dataset.chapter as ChapterId;
+        if (!card.disabled) this.engine.startChapter(id);
+      });
+    });
+
+    overlay.querySelector('#btn-start-game')?.addEventListener('click', () => {
+      this.engine.startChapter(this.selectedChapter);
+    });
+
+    overlay.querySelector('#btn-unlock-all')?.addEventListener('click', () => {
+      // Friendly quick jump to Chapter 3 or show preview of all 3 chapters
+      const next = CHAPTERS.find((c) => c.id === 'chapter-3');
+      if (next) {
+        this.engine.startChapter('chapter-3');
+      }
+    });
+
+    overlay.querySelectorAll<HTMLButtonElement>('[data-quality]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const tier = btn.dataset.quality as QualityTier;
+        this.engine.applyQuality(tier);
+        this.lastSaveSignature = '';
+        overlay.querySelectorAll('[data-quality]').forEach((b) => b.classList.remove('btn-active'));
+        btn.classList.add('btn-active');
+      });
+    });
+
+    overlay.querySelector('#btn-toggle-mute')?.addEventListener('click', (e) => {
+      const nextMuted = !this.engine.getSaveData().settings.muted;
+      this.engine.setMuted(nextMuted);
+      const btn = e.currentTarget as HTMLButtonElement;
+      btn.textContent = nextMuted ? '音效：关' : '音效：开';
+      btn.classList.toggle('btn-active', nextMuted);
+    });
+
+    overlay.querySelector('#btn-reset-save')?.addEventListener('click', () => {
+      this.engine.resetSaveData();
+      this.selectedChapter = 'chapter-1';
+    });
+
+    this.root.appendChild(overlay);
+  }
+
+  private buildPlayingHud(_save: SaveData): void {
+    const layer = document.createElement('div');
+    layer.className = 'hud-layer';
+    layer.innerHTML = `
+      <div class="fx-vignette"></div>
+      <div class="fx-hit"></div>
+      <div class="fx-gas"></div>
+
+      <div class="hud-top-left">
+        <div class="meter-row">
+          <span class="meter-label">生命</span>
+          <div class="meter-track"><div class="meter-fill meter-hp" id="hp-fill"></div></div>
+          <span class="meter-val" id="hp-val">100</span>
+        </div>
+        <div class="meter-row">
+          <span class="meter-label">体力</span>
+          <div class="meter-track"><div class="meter-fill meter-stamina" id="stamina-fill"></div></div>
+          <span class="meter-val" id="stamina-val">100</span>
+        </div>
+        <div class="meter-row">
+          <span class="meter-label">声势</span>
+          <div class="meter-track"><div class="meter-fill meter-momentum" id="mom-fill"></div></div>
+          <span class="meter-val" id="mom-val">0</span>
+        </div>
+        <div class="status-pills" id="status-pills"></div>
+      </div>
+
+      <div class="hud-objectives" id="hud-objectives"></div>
+
+      <div class="hud-top-center">
+        <div class="countdown-box" id="countdown-box" style="display:none;"></div>
+        <div class="banner-toast" id="banner-toast" style="display:none;"></div>
+      </div>
+
+      <div class="hud-top-right">
+        <div class="wanted-row">
+          <div class="wanted-stars" id="wanted-stars">
+            <span class="star">★</span>
+            <span class="star">★</span>
+            <span class="star">★</span>
+            <span class="star">★</span>
+            <span class="star">★</span>
+          </div>
+          <button class="btn btn-sm hud-interactive" id="btn-pause">暂停</button>
+        </div>
+        <div class="minimap-wrap">
+          <canvas id="minimap-canvas" width="252" height="184"></canvas>
+        </div>
+      </div>
+
+      <button class="interact-prompt hud-interactive" id="interact-prompt" style="display:none;">
+        <div class="interact-title" id="interact-title"></div>
+        <div class="interact-action" id="interact-action"></div>
+        <div class="interact-progress"><div id="interact-bar" style="width:0%"></div></div>
+      </button>
+
+      <div class="joystick-base" id="joystick-base">
+        <div class="joystick-knob" id="joystick-knob"></div>
+      </div>
+
+      <div class="touch-actions hud-interactive">
+        <button class="act-btn act-interact" id="btn-touch-interact">互动<small>E</small></button>
+        <button class="act-btn" id="btn-touch-vault">翻越<small>Space</small></button>
+        <button class="act-btn" id="btn-touch-crouch">蹲下<small>C</small></button>
+        <button class="act-btn" id="btn-touch-sprint">奔跑<small>Shift</small></button>
+      </div>
+
+      <div class="desktop-hint">WASD 移动 · 拖拽鼠标旋转镜头 · Shift 奔跑 · Space 翻越 · C 蹲下隐蔽 · E 长按互动</div>
+    `;
+
+    this.root.appendChild(layer);
+
+    this.fxHit = layer.querySelector('.fx-hit');
+    this.fxGas = layer.querySelector('.fx-gas');
+    this.hpFill = layer.querySelector('#hp-fill');
+    this.hpVal = layer.querySelector('#hp-val');
+    this.staminaFill = layer.querySelector('#stamina-fill');
+    this.staminaVal = layer.querySelector('#stamina-val');
+    this.momFill = layer.querySelector('#mom-fill');
+    this.momVal = layer.querySelector('#mom-val');
+    this.statusPills = layer.querySelector('#status-pills');
+    this.objList = layer.querySelector('#hud-objectives');
+    this.countdownEl = layer.querySelector('#countdown-box');
+    this.bannerEl = layer.querySelector('#banner-toast');
+    this.starEls = Array.from(layer.querySelectorAll('#wanted-stars .star'));
+    this.minimapCanvas = layer.querySelector('#minimap-canvas');
+    this.interactWrap = layer.querySelector('#interact-prompt');
+    this.interactTitle = layer.querySelector('#interact-title');
+    this.interactAction = layer.querySelector('#interact-action');
+    this.interactBar = layer.querySelector('#interact-bar');
+    this.crouchBtn = layer.querySelector('#btn-touch-crouch');
+    this.touchInteractBtn = layer.querySelector('#btn-touch-interact');
+
+    const input = this.engine.getInputManager();
+    input.bindJoystickElements(
+      layer.querySelector('#joystick-base'),
+      layer.querySelector('#joystick-knob'),
+    );
+
+    layer.querySelector('#btn-pause')?.addEventListener('click', () => this.engine.setPaused(true));
+
+    const bindHold = (el: HTMLElement | null, setter: (held: boolean) => void) => {
+      if (!el) return;
+      el.addEventListener('pointerdown', (e) => {
+        e.stopPropagation();
+        el.classList.add('active');
+        setter(true);
+      });
+      const release = () => {
+        el.classList.remove('active');
+        setter(false);
+      };
+      el.addEventListener('pointerup', release);
+      el.addEventListener('pointercancel', release);
+      el.addEventListener('pointerleave', release);
+    };
+
+    bindHold(layer.querySelector('#btn-touch-sprint'), (h) => input.setTouchSprint(h));
+    bindHold(this.touchInteractBtn, (h) => input.setTouchInteract(h));
+    bindHold(this.interactWrap, (h) => input.setTouchInteract(h));
+
+    layer.querySelector('#btn-touch-vault')?.addEventListener('pointerdown', (e) => {
+      e.stopPropagation();
+      input.queueVault();
+    });
+
+    this.crouchBtn?.addEventListener('pointerdown', (e) => {
+      e.stopPropagation();
+      input.toggleTouchCrouch();
+      this.crouchBtn?.classList.toggle('active', input.isCrouchToggled());
+    });
+  }
+
+  private buildPauseModal(save: SaveData, snap: HudSnapshot): void {
+    const backdrop = document.createElement('div');
+    backdrop.className = 'modal-backdrop hud-interactive';
+    const q = save.settings.quality;
+    backdrop.innerHTML = `
+      <div class="modal-card">
+        <div class="modal-title">已暂停</div>
+        <div class="modal-sub">${snap.chapter.title} · 估计帧率 ${snap.fpsEstimate} FPS</div>
+
+        <div class="setting-row">
+          <span>画质档位</span>
+          <div style="display:flex;gap:6px;">
+            <button class="btn btn-sm ${q === 'low' ? 'btn-active' : ''}" data-q="low">低</button>
+            <button class="btn btn-sm ${q === 'medium' ? 'btn-active' : ''}" data-q="medium">中</button>
+            <button class="btn btn-sm ${q === 'high' ? 'btn-active' : ''}" data-q="high">高</button>
+          </div>
+        </div>
+        <div class="setting-row">
+          <span>镜头灵敏度</span>
+          <input id="sens-slider" type="range" min="0.4" max="2.2" step="0.1" value="${save.settings.sensitivity}" />
+        </div>
+        <div class="setting-row">
+          <span>音效</span>
+          <button id="pause-mute-btn" class="btn btn-sm ${save.settings.muted ? 'btn-active' : ''}">
+            ${save.settings.muted ? '已静音' : '开启中'}
+          </button>
+        </div>
+
+        <div class="modal-actions">
+          <button id="btn-back-title" class="btn">返回选关</button>
+          <button id="btn-restart-ch" class="btn">重玩本关</button>
+          <button id="btn-resume" class="btn btn-primary">继续游戏</button>
+        </div>
+      </div>
+    `;
+
+    backdrop.querySelectorAll<HTMLButtonElement>('[data-q]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.engine.applyQuality(btn.dataset.q as QualityTier);
+        backdrop.querySelectorAll('[data-q]').forEach((b) => b.classList.remove('btn-active'));
+        btn.classList.add('btn-active');
+      });
+    });
+    backdrop.querySelector<HTMLInputElement>('#sens-slider')?.addEventListener('input', (e) => {
+      this.engine.setSensitivity(parseFloat((e.target as HTMLInputElement).value));
+    });
+    backdrop.querySelector('#pause-mute-btn')?.addEventListener('click', (e) => {
+      const next = !this.engine.getSaveData().settings.muted;
+      this.engine.setMuted(next);
+      const b = e.currentTarget as HTMLButtonElement;
+      b.textContent = next ? '已静音' : '开启中';
+      b.classList.toggle('btn-active', next);
+    });
+    backdrop.querySelector('#btn-resume')?.addEventListener('click', () => this.engine.setPaused(false));
+    backdrop.querySelector('#btn-restart-ch')?.addEventListener('click', () =>
+      this.engine.startChapter(snap.chapter.id),
+    );
+    backdrop.querySelector('#btn-back-title')?.addEventListener('click', () =>
+      this.engine.returnToTitle(),
+    );
+
+    this.root.appendChild(backdrop);
+  }
+
+  private buildEndingModal(snap: HudSnapshot, _save: SaveData): void {
+    if (!snap.ending) return;
+    const { info, momentum, elapsedSeconds, maxWanted, tankEvadeSeconds, isNewBest } = snap.ending;
+    const nextId = info.type === 'arrested' ? null : getNextChapterId(snap.chapter.id);
+
+    const backdrop = document.createElement('div');
+    backdrop.className = 'modal-backdrop hud-interactive';
+    backdrop.innerHTML = `
+      <div class="modal-card">
+        <div class="title-kicker">${isNewBest ? '新纪录 · 已自动存档' : '已自动存档'}</div>
+        <div class="modal-title">${info.title}</div>
+        <div class="modal-sub">${info.subtitle}<br/>${info.detail}</div>
+
+        <div class="stat-grid">
+          <div class="stat-box">
+            <div class="stat-label">本关声势值</div>
+            <div class="stat-value">${momentum}</div>
+          </div>
+          <div class="stat-box">
+            <div class="stat-label">本关用时</div>
+            <div class="stat-value">${formatTime(elapsedSeconds)}</div>
+          </div>
+          <div class="stat-box">
+            <div class="stat-label">最高通缉等级</div>
+            <div class="stat-value">${maxWanted} 级</div>
+          </div>
+          <div class="stat-box">
+            <div class="stat-label">坦克追击周旋</div>
+            <div class="stat-value">${Math.floor(tankEvadeSeconds)}s</div>
+          </div>
+        </div>
+
+        <div class="modal-actions">
+          <button id="end-title-btn" class="btn">返回选关</button>
+          <button id="end-retry-btn" class="btn">重玩本关</button>
+          ${nextId ? `<button id="end-next-btn" class="btn btn-primary">进入下一关</button>` : ''}
+        </div>
+      </div>
+    `;
+
+    backdrop.querySelector('#end-title-btn')?.addEventListener('click', () => this.engine.returnToTitle());
+    backdrop.querySelector('#end-retry-btn')?.addEventListener('click', () =>
+      this.engine.startChapter(snap.chapter.id),
+    );
+    if (nextId) {
+      backdrop.querySelector('#end-next-btn')?.addEventListener('click', () =>
+        this.engine.startChapter(nextId),
+      );
+    }
+
+    this.root.appendChild(backdrop);
+  }
+
+  private updatePlayingHud(snap: HudSnapshot): void {
+    if (this.fxHit) this.fxHit.style.opacity = `${Math.min(1, snap.hitFlash)}`;
+    if (this.fxGas) this.fxGas.style.opacity = `${Math.min(1, snap.gasIntensity)}`;
+
+    if (this.hpFill) this.hpFill.style.width = `${(snap.hp / snap.maxHp) * 100}%`;
+    if (this.hpVal) this.hpVal.textContent = `${snap.hp}`;
+    if (this.staminaFill) this.staminaFill.style.width = `${(snap.stamina / snap.maxStamina) * 100}%`;
+    if (this.staminaVal) this.staminaVal.textContent = `${snap.stamina}`;
+    if (this.momFill)
+      this.momFill.style.width = `${Math.min(100, (snap.momentum / snap.targetMomentum) * 100)}%`;
+    if (this.momVal) this.momVal.textContent = `${snap.momentum}`;
+
+    if (this.crouchBtn) {
+      this.crouchBtn.classList.toggle('active', snap.isCrouching);
+    }
+
+    if (this.statusPills) {
+      const pills: string[] = [];
+      if (snap.isInUnderpass) pills.push('<span class="pill pill-stealth">地下通道 · 隐蔽</span>');
+      else if (snap.isHiddenInCrowd) pills.push('<span class="pill pill-stealth">人群隐蔽中</span>');
+      if (snap.disguiseActive) pills.push('<span class="pill pill-stealth">市民外套伪装</span>');
+      if (snap.isCarryingSupply) pills.push('<span class="pill pill-warn">搬运物资（减速）</span>');
+      if (snap.isInTearGas) pills.push('<span class="pill pill-danger">催泪瓦斯影响</span>');
+      if (snap.isBlackout) pills.push('<span class="pill pill-danger">广场熄灯</span>');
+      this.statusPills.innerHTML = pills.join('');
+    }
+
+    if (this.objList) {
+      this.objList.innerHTML = snap.objectives
+        .map(
+          (o) => `
+          <div class="obj-item ${o.done ? 'done' : ''}">
+            <span>${o.done ? '✓' : '·'} ${o.label}</span>
+            <span>${o.progressText ?? ''}</span>
+          </div>`,
+        )
+        .join('');
+    }
+
+    if (this.countdownEl) {
+      if (snap.survivalRemaining !== null) {
+        this.countdownEl.style.display = 'block';
+        this.countdownEl.textContent = `撑过封锁倒计时 ${Math.ceil(snap.survivalRemaining)}s`;
+      } else {
+        this.countdownEl.style.display = 'none';
+      }
+    }
+
+    if (this.bannerEl) {
+      if (snap.statusBanner) {
+        this.bannerEl.style.display = 'block';
+        this.bannerEl.textContent = snap.statusBanner;
+      } else {
+        this.bannerEl.style.display = 'none';
+      }
+    }
+
+    this.starEls.forEach((el, idx) => {
+      const active = idx < snap.wantedLevel;
+      const danger = active && snap.wantedLevel >= 4;
+      const blink = active && !snap.wantedSpotted && snap.wantedCooldownRatio > 0.12;
+      el.className = `star${active ? ' active' : ''}${danger ? ' danger' : ''}${blink ? ' blink' : ''}`;
+    });
+
+    if (this.interactWrap && this.interactTitle && this.interactAction && this.interactBar) {
+      if (snap.prompt) {
+        this.interactWrap.style.display = 'flex';
+        this.interactWrap.classList.toggle('radical', snap.prompt.isRadical);
+        this.interactTitle.textContent = snap.prompt.label;
+        this.interactAction.textContent = `${snap.prompt.actionLabel} [E]`;
+        this.interactBar.style.width = `${Math.round(snap.prompt.progress * 100)}%`;
+        this.touchInteractBtn?.classList.toggle('radical', snap.prompt.isRadical);
+      } else {
+        this.interactWrap.style.display = 'none';
+        this.touchInteractBtn?.classList.remove('radical');
+      }
+    }
+
+    if (this.minimapCanvas) {
+      this.drawMinimap(this.minimapCanvas, snap.minimap);
+    }
+  }
+
+  private drawMinimap(canvas: HTMLCanvasElement, items: MinimapEntity[]): void {
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    const w = canvas.width;
+    const h = canvas.height;
+    ctx.clearRect(0, 0, w, h);
+
+    const mapX = (x: number) =>
+      ((x - WORLD_BOUNDS.minX) / (WORLD_BOUNDS.maxX - WORLD_BOUNDS.minX)) * w;
+    const mapZ = (z: number) =>
+      ((z - WORLD_BOUNDS.minZ) / (WORLD_BOUNDS.maxZ - WORLD_BOUNDS.minZ)) * h;
+
+    // Background square
+    ctx.fillStyle = '#242320';
+    ctx.fillRect(0, 0, w, h);
+
+    // Chang'an Avenue band
+    ctx.fillStyle = '#3b3d40';
+    const rTop = mapZ(ROAD_BOUNDS.minZ);
+    const rBot = mapZ(ROAD_BOUNDS.maxZ);
+    ctx.fillRect(0, rTop, w, rBot - rTop);
+
+    // Hutong safe-from-tank side overlays
+    ctx.fillStyle = 'rgba(72, 92, 76, 0.25)';
+    ctx.fillRect(0, mapZ(-12), mapX(-36.5), h - mapZ(-12));
+    ctx.fillRect(mapX(36.5), mapZ(-12), w - mapX(36.5), h - mapZ(-12));
+
+    // Buildings & walls
+    for (const b of STATIC_COLLIDERS) {
+      if (b.tankOnly) continue;
+      ctx.fillStyle =
+        b.kind === 'city_wall' || b.kind === 'gatehouse'
+          ? '#8c3129'
+          : b.kind === 'monument' || b.kind === 'memorial_hall'
+            ? '#aba392'
+            : '#524e47';
+      ctx.fillRect(mapX(b.minX), mapZ(b.minZ), mapX(b.maxX) - mapX(b.minX), mapZ(b.maxZ) - mapZ(b.minZ));
+    }
+
+    // Dynamic entities
+    for (const it of items) {
+      const px = mapX(it.x);
+      const pz = mapZ(it.z);
+      if (it.kind === 'gas') {
+        ctx.fillStyle = 'rgba(170, 188, 96, 0.45)';
+        ctx.beginPath();
+        ctx.arc(px, pz, 11, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (it.kind === 'crowd') {
+        ctx.fillStyle = 'rgba(130, 165, 195, 0.35)';
+        ctx.beginPath();
+        ctx.arc(px, pz, 7, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (it.kind === 'underpass') {
+        ctx.fillStyle = '#6aa7e3';
+        ctx.fillRect(px - 4, pz - 4, 8, 8);
+      } else if (it.kind === 'jacket') {
+        ctx.fillStyle = '#5aa983';
+        ctx.beginPath();
+        ctx.arc(px, pz, 4, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (it.kind === 'objective') {
+        ctx.fillStyle = '#f0be59';
+        ctx.beginPath();
+        ctx.arc(px, pz, 4.5, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (it.kind === 'guard' || it.kind === 'baton') {
+        ctx.fillStyle = it.alerted ? '#ff4a33' : it.kind === 'baton' ? '#e88b42' : '#d8cfc0';
+        ctx.beginPath();
+        ctx.arc(px, pz, 3.2, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (it.kind === 'apc') {
+        ctx.fillStyle = '#d98838';
+        ctx.fillRect(px - 5, pz - 4, 10, 8);
+      } else if (it.kind === 'tank') {
+        ctx.save();
+        ctx.translate(px, pz);
+        ctx.rotate(-(it.yaw ?? 0));
+        ctx.fillStyle = '#e0422f';
+        ctx.fillRect(-5.5, -7, 11, 14);
+        ctx.fillStyle = '#ffd166';
+        ctx.fillRect(-1.5, -10, 3, 6);
+        ctx.restore();
+      } else if (it.kind === 'player') {
+        ctx.save();
+        ctx.translate(px, pz);
+        ctx.rotate(-(it.yaw ?? 0));
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.moveTo(0, -6);
+        ctx.lineTo(4.5, 5);
+        ctx.lineTo(0, 2.5);
+        ctx.lineTo(-4.5, 5);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+  }
+
+  public dispose(): void {
+    window.removeEventListener('resize', this.handleOrientationCheck);
+  }
+}
