@@ -138,7 +138,7 @@ export class DynamicResolutionController {
   private frames = 0;
   private cooldown = 0;
 
-  constructor(initialRatio = 1.25, minRatio = 0.72, maxRatio = 1.75) {
+  constructor(initialRatio = 1.5, minRatio = 1.25, maxRatio = 2.0) {
     this.minRatio = minRatio;
     this.maxRatio = Math.max(minRatio, maxRatio);
     this.currentRatio = Math.max(this.minRatio, Math.min(this.maxRatio, initialRatio));

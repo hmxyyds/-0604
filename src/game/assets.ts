@@ -67,12 +67,64 @@ const SKINNED_KEYS = new Set<ModelAssetKey>([
   'citizen_female',
   'tank',
 ]);
+const HERO_KEYS = new Set<ModelAssetKey>(['student', 'guard', 'tank', 'bicycle']);
 const cache = new Map<ModelAssetKey, Promise<LoadedGltfAsset | null>>();
 const settledKeys = new Set<ModelAssetKey>();
+const failedKeys = new Set<ModelAssetKey>();
 const requestedKeys = new Set<ModelAssetKey>();
 
-export function getAssetLoadProgress(): { loaded: number; total: number } {
-  return { loaded: settledKeys.size, total: requestedKeys.size };
+const NON_HERO_CONCURRENCY = 4;
+let nonHeroActive = 0;
+const nonHeroQueue: Array<() => void> = [];
+
+function runNonHeroSlot<T>(task: () => Promise<T>): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const start = () => {
+      nonHeroActive += 1;
+      task()
+        .then(resolve, reject)
+        .finally(() => {
+          nonHeroActive -= 1;
+          const next = nonHeroQueue.shift();
+          if (next) next();
+        });
+    };
+    if (nonHeroActive < NON_HERO_CONCURRENCY) {
+      start();
+    } else {
+      nonHeroQueue.push(start);
+    }
+  });
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((r) => setTimeout(r, ms));
+}
+
+async function fetchGlbBytes(url: string, retries = 2, timeoutMs = 15000): Promise<ArrayBuffer | null> {
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await fetch(url, { signal: controller.signal });
+      clearTimeout(timer);
+      if (res.ok) {
+        return await res.arrayBuffer();
+      }
+      // Don't waste retries on permanent 404
+      if (res.status === 404) return null;
+    } catch {
+      clearTimeout(timer);
+    }
+    if (attempt < retries) {
+      await delay(450 * (attempt + 1));
+    }
+  }
+  return null;
+}
+
+export function getAssetLoadProgress(): { loaded: number; total: number; failed: number } {
+  return { loaded: settledKeys.size, total: requestedKeys.size, failed: failedKeys.size };
 }
 
 let loaderPromise: Promise<{
@@ -104,39 +156,52 @@ async function getConfiguredLoader() {
 /**
  * Loads a meshopt-compressed glTF (.glb) asset with proper SkeletonUtils cloning
  * for skinned characters/tanks so multiple instances animate independently.
+ * Hero assets download in parallel with decoder init and bypass the prop queue.
  */
 export async function loadGltfAsset(key: ModelAssetKey): Promise<LoadedGltfAsset | null> {
   const url = MODEL_URLS[key];
   requestedKeys.add(key);
   let pending = cache.get(key);
   if (!pending) {
-    pending = (async () => {
-      const ctx = await getConfiguredLoader();
-      if (!ctx) {
+    const execLoad = async (): Promise<LoadedGltfAsset | null> => {
+      // Kick off raw GLB download in parallel with GLTFLoader/Meshopt WASM initialization
+      const [buf, ctx] = await Promise.all([fetchGlbBytes(url), getConfiguredLoader()]);
+      if (!buf || !ctx) {
+        failedKeys.add(key);
         settledKeys.add(key);
         return null;
       }
+      const basePath = url.slice(0, url.lastIndexOf('/') + 1);
       return new Promise<LoadedGltfAsset | null>((resolve) => {
-        ctx.loader.load(
-          url,
-          (gltf) => {
-            gltf.scene.traverse((child) => {
-              if ((child as THREE.Mesh).isMesh) {
-                child.castShadow = true;
-                child.receiveShadow = true;
-              }
-            });
-            settledKeys.add(key);
-            resolve({ scene: gltf.scene, animations: gltf.animations ?? [] });
-          },
-          undefined,
-          () => {
-            settledKeys.add(key);
-            resolve(null);
-          },
-        );
+        try {
+          ctx.loader.parse(
+            buf,
+            basePath,
+            (gltf) => {
+              gltf.scene.traverse((child) => {
+                if ((child as THREE.Mesh).isMesh) {
+                  child.castShadow = true;
+                  child.receiveShadow = true;
+                }
+              });
+              settledKeys.add(key);
+              resolve({ scene: gltf.scene, animations: gltf.animations ?? [] });
+            },
+            () => {
+              failedKeys.add(key);
+              settledKeys.add(key);
+              resolve(null);
+            },
+          );
+        } catch {
+          failedKeys.add(key);
+          settledKeys.add(key);
+          resolve(null);
+        }
       });
-    })();
+    };
+
+    pending = HERO_KEYS.has(key) ? execLoad() : runNonHeroSlot(execLoad);
     cache.set(key, pending);
   }
 
@@ -167,7 +232,7 @@ export function preloadHeroModels(): Promise<void> {
   return heroBarrier;
 }
 
-export function waitForHeroModels(timeoutMs = 2600): Promise<void> {
+export function waitForHeroModels(timeoutMs = 8000): Promise<void> {
   const gate = heroBarrier ?? preloadHeroModels();
   const timer = new Promise<void>((resolve) => {
     setTimeout(resolve, timeoutMs);

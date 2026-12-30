@@ -283,7 +283,7 @@ export interface HudSnapshot {
   cameraYaw: number;
   headBob: boolean;
   threatArcs: ThreatArc[];
-  assetProgress: { loaded: number; total: number };
+  assetProgress: { loaded: number; total: number; failed?: number };
   cinemaProgress: { loaded: number; total: number; ready: boolean; failed?: number };
 }
 

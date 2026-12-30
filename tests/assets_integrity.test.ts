@@ -570,7 +570,7 @@ describe('first-person camera controller', () => {
 });
 
 describe('cinema PBR asset pack integrity', () => {
-  it('ships all 3 Poly Haven CC0 HDRIs and 7 complete 4-map 2K PBR sets under public/cinema', () => {
+  it('ships all 3 Poly Haven CC0 HDRIs and 7 complete 4-map tiered PBR sets under public/cinema', () => {
     const cinemaDir = path.resolve(process.cwd(), 'public/cinema');
     for (const hdr of ['morning.hdr', 'dusk.hdr', 'night.hdr']) {
       const p = path.join(cinemaDir, 'hdri', hdr);
@@ -594,8 +594,10 @@ describe('cinema PBR asset pack integrity', () => {
       for (const suffix of ['albedo', 'normal', 'roughness', 'ao']) {
         const p = path.join(cinemaDir, 'textures', `${base}_${suffix}.webp`);
         expect(fs.existsSync(p), `missing ${p}`).toBe(true);
-        const stat = fs.statSync(p);
-        expect(stat.size, `${p} unexpectedly small`).toBeGreaterThan(8_000);
+        const buf = fs.readFileSync(p);
+        expect(buf.toString('ascii', 0, 4), `${p} missing RIFF header`).toBe('RIFF');
+        expect(buf.toString('ascii', 8, 12), `${p} missing WEBP signature`).toBe('WEBP');
+        expect(buf.length, `${p} unexpectedly small`).toBeGreaterThan(1_000);
       }
     }
   });

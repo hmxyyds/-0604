@@ -28,15 +28,19 @@ export function getCinemaLoadStatus(): CinemaLoadStatus {
   return { ...cinemaStatus };
 }
 
-const CINEMA_BASES = new Set([
+const CINEMA_PRIORITY_ORDER = [
   'asphalt_road',
   'square_paver',
-  'hutong_brick',
   'red_wall',
-  'white_marble_pillar',
   'granite_steps',
+  'hutong_brick',
+  'white_marble_pillar',
   'concrete_barricade',
-]);
+] as const;
+
+const CINEMA_RANK = new Map<string, number>(CINEMA_PRIORITY_ORDER.map((name, i) => [name, i]));
+const NEAR_FIELD_COUNT = 3;
+let cinemaStreamStarted = false;
 
 const texLoader = new THREE.TextureLoader();
 const rgbeLoader = new RGBELoader();
@@ -144,10 +148,9 @@ async function runWithConcurrency(jobs: Array<() => Promise<void>>, limit = 2): 
 }
 
 /**
- * Hero-first progressive cinema streamer: waits briefly for core hero GLB models
- * (student, guard, tank, bicycle) before streaming the 1K morning HDRI and 2K/1K PBR
- * maps with automatic retry (handling transient GitHub Pages 503s), per-file progress,
- * and balanced concurrency=2 pacing. Dusk/night HDRIs load lazily on demand.
+ * Post-entry silent cinema streamer: upgrades textures strictly in FPV visual-priority
+ * order (asphalt_road -> square_paver -> red_wall -> morning HDRI + secondary 1K maps)
+ * with retry backoff and idempotent once-only execution. Dusk/night HDRIs load on demand.
  */
 export async function streamCinemaPack(options: {
   root: THREE.Object3D;
@@ -155,74 +158,85 @@ export async function streamCinemaPack(options: {
   targets: PbrMaterialTarget[];
   onHdrReady: (hdrs: CinemaHdriSet) => void;
 }): Promise<void> {
+  if (cinemaStreamStarted) return;
+  cinemaStreamStarted = true;
+
   const maxAniso = options.renderer?.capabilities.getMaxAnisotropy() ?? 4;
-  const upgradeTargets = options.targets.filter((t) => CINEMA_BASES.has(t.baseName));
+  const upgradeTargets = options.targets
+    .filter((t) => CINEMA_RANK.has(t.baseName))
+    .sort((a, b) => (CINEMA_RANK.get(a.baseName) ?? 99) - (CINEMA_RANK.get(b.baseName) ?? 99));
+
   const totalCount = 1 + upgradeTargets.length * 4;
   cinemaStatus.loaded = 0;
   cinemaStatus.failed = 0;
   cinemaStatus.total = totalCount;
   cinemaStatus.ready = false;
 
-  // Give hero characters & vehicles uninterrupted bandwidth first
-  await waitForHeroModels(2000);
-  await delay(120);
+  // Let core hero models settle before background texture streaming consumes bandwidth
+  await waitForHeroModels(6000);
+  await delay(150);
 
-  // Fetch fast 1K morning HDRI first so true IBL arrives promptly
-  const mHdr = await ensureCinemaHdri('morning');
-  if (mHdr) {
-    cinemaStatus.loaded += 1;
-    options.onHdrReady({ ...loadedHdrs });
-  } else {
-    cinemaStatus.failed += 1;
-    cinemaStatus.loaded += 1;
-  }
-
-  // Build per-material streaming jobs and run 2 sets concurrently for smooth, resilient loading
-  const jobs: Array<() => Promise<void>> = [];
-  for (const t of upgradeTargets) {
+  const buildMaterialJob = (t: PbrMaterialTarget) => async () => {
     const prefix = `./cinema/textures/${t.baseName}`;
-    jobs.push(async () => {
-      const loadAndTick = async (suffix: string, isColor: boolean) => {
-        const res = await loadCinemaTexture(
-          `${prefix}_${suffix}.webp`,
-          t.repeatX,
-          t.repeatY,
-          isColor,
-          maxAniso,
-        );
-        if (!res) cinemaStatus.failed += 1;
-        cinemaStatus.loaded += 1;
-        return res;
-      };
+    const loadAndTick = async (suffix: string, isColor: boolean) => {
+      const res = await loadCinemaTexture(
+        `${prefix}_${suffix}.webp`,
+        t.repeatX,
+        t.repeatY,
+        isColor,
+        maxAniso,
+      );
+      if (!res) cinemaStatus.failed += 1;
+      cinemaStatus.loaded += 1;
+      return res;
+    };
 
-      const [albedo, normal, rough, ao] = await Promise.all([
-        loadAndTick('albedo', true),
-        loadAndTick('normal', false),
-        loadAndTick('roughness', false),
-        loadAndTick('ao', false),
-      ]);
+    const [albedo, normal, rough, ao] = await Promise.all([
+      loadAndTick('albedo', true),
+      loadAndTick('normal', false),
+      loadAndTick('roughness', false),
+      loadAndTick('ao', false),
+    ]);
 
-      if (albedo) t.material.map = albedo;
-      if (rough) t.material.roughnessMap = rough;
-      if (normal) {
-        t.loadedNormal = normal;
-        t.material.normalMap = normal;
-        const s = t.normalScale ?? 0.9;
-        t.material.normalScale.set(s, s);
-      }
-      if (ao) {
-        ensureUv1(options.root, t.material);
-        t.material.aoMap = ao;
-        t.material.aoMapIntensity = 0.72;
-      }
-      if (albedo || rough || normal || ao) {
-        t.material.bumpMap = null;
-        t.material.needsUpdate = true;
-      }
-    });
+    if (albedo) t.material.map = albedo;
+    if (rough) t.material.roughnessMap = rough;
+    if (normal) {
+      t.loadedNormal = normal;
+      t.material.normalMap = normal;
+      const s = t.normalScale ?? 0.9;
+      t.material.normalScale.set(s, s);
+    }
+    if (ao) {
+      ensureUv1(options.root, t.material);
+      t.material.aoMap = ao;
+      t.material.aoMapIntensity = 0.72;
+    }
+    if (albedo || rough || normal || ao) {
+      t.material.bumpMap = null;
+      t.material.needsUpdate = true;
+    }
+  };
+
+  // Phase 1: upgrade road -> plaza pavers -> red wall sequentially so underfoot FPV surfaces sharpen first
+  const nearTargets = upgradeTargets.slice(0, NEAR_FIELD_COUNT);
+  for (const t of nearTargets) {
+    await buildMaterialJob(t)();
   }
 
-  await runWithConcurrency(jobs, 2);
+  // Phase 2: stream 1024x512 morning HDRI and secondary 1K material packs concurrently
+  const hdrJob = async () => {
+    const mHdr = await ensureCinemaHdri('morning');
+    if (mHdr) {
+      cinemaStatus.loaded += 1;
+      options.onHdrReady({ ...loadedHdrs });
+    } else {
+      cinemaStatus.failed += 1;
+      cinemaStatus.loaded += 1;
+    }
+  };
+  const farJobs = upgradeTargets.slice(NEAR_FIELD_COUNT).map(buildMaterialJob);
+  await runWithConcurrency([hdrJob, ...farJobs], 2);
+
   cinemaStatus.ready = true;
 }
 

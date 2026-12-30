@@ -235,7 +235,7 @@ export class HudController {
 
     overlay.innerHTML = `
       <div class="title-top">
-        <div class="title-kicker">3D Web Open World &amp; Classic Demo · 默认电影级最高画质</div>
+        <div class="title-kicker">3D Web Open World &amp; Classic Demo · 默认电影级最高画质 · v1.5</div>
         <h1 class="title-heading">长安街突围</h1>
         <p class="title-sub">
           全新无缝 300m×220m 开放街区已上线：中心广场、西胡同安全屋、东街医院急救站、南城印刷坊与东西公交枢纽。真 HDR 环境光、2K PBR 材质、雨后积水实时倒影与电影级后期调色。
@@ -482,10 +482,18 @@ export class HudController {
     const isOw = snap.entryMode === 'open_world';
     const todLabel = (t: HudSnapshot['timeOfDay']) =>
       t === 'morning' ? '清晨' : t === 'dusk' ? '黄昏' : '深夜';
+    const cin = snap.cinemaProgress;
+    const cinText = cin.ready
+      ? cin.failed
+        ? ` · 电影画质已就绪（${cin.failed} 项回退）`
+        : ' · 电影画质已就绪'
+      : cin.total > 0
+        ? ` · 电影画质 ${cin.loaded}/${cin.total} (${Math.min(99, Math.round((cin.loaded / cin.total) * 100))}%)`
+        : '';
     backdrop.innerHTML = `
       <div class="modal-card">
         <div class="modal-title">已暂停</div>
-        <div class="modal-sub">${isOw ? `开放世界 · ${snap.districtName}` : snap.chapter.title} · 估计帧率 ${snap.fpsEstimate} FPS</div>
+        <div class="modal-sub">${isOw ? `开放世界 · ${snap.districtName}` : snap.chapter.title} · 估计帧率 ${snap.fpsEstimate} FPS${cinText}</div>
 
         ${
           isOw
@@ -635,20 +643,20 @@ export class HudController {
 
   private updateTitleProgress(snap: HudSnapshot): void {
     if (!this.titleAssetProgressEl) return;
-    const { loaded, total } = snap.assetProgress;
+    const { loaded, total, failed = 0 } = snap.assetProgress;
     const cin = snap.cinemaProgress;
     const parts: string[] = [];
     if (total > 0 && loaded < total) {
       const pct = Math.min(99, Math.round((loaded / total) * 100));
-      parts.push(`核心素材 ${loaded}/${total} (${pct}%)`);
+      parts.push(loaded === 0 ? `核心素材 0/${total} (拉取中…)` : `核心素材 ${loaded}/${total} (${pct}%)`);
+    } else if (total > 0) {
+      parts.push(failed > 0 ? `核心素材已就绪（${failed} 项回退）` : '核心素材已就绪');
     }
-    if (cin.total > 0 && !cin.ready) {
+    if (cin.ready) {
+      parts.push(cin.failed ? `电影画质已就绪（${cin.failed} 项回退）` : '电影画质已就绪');
+    } else if (cin.total > 0) {
       const pct = Math.min(99, Math.round((cin.loaded / cin.total) * 100));
-      parts.push(`电影画质包 ${cin.loaded}/${cin.total} (${pct}%)`);
-    } else if (cin.ready) {
-      parts.push(cin.failed ? `电影画质已就绪（${cin.failed} 项回退默认）` : '电影画质已就绪');
-    } else if (total > 0 && loaded >= total) {
-      parts.push('核心素材已就绪');
+      parts.push(`电影画质 ${cin.loaded}/${cin.total} (${pct}%)`);
     }
     const text = parts.length > 0 ? ` · ${parts.join(' · ')}` : '';
     if (text !== this.lastAssetProgressText) {

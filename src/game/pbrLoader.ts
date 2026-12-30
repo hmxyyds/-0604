@@ -26,7 +26,7 @@ function loadOne(
         tex.wrapS = THREE.RepeatWrapping;
         tex.wrapT = THREE.RepeatWrapping;
         tex.repeat.set(repeatX, repeatY);
-        tex.anisotropy = 4;
+        tex.anisotropy = 8;
         tex.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
         tex.needsUpdate = true;
         resolve(tex);

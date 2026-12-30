@@ -11,10 +11,10 @@ const CinemaGradeShader = {
   uniforms: {
     tDiffuse: { value: null },
     uTime: { value: 0 },
-    uVignette: { value: 0.28 },
-    uGrain: { value: 0.022 },
-    uAberration: { value: 0.00055 },
-    uContrast: { value: 1.07 },
+    uVignette: { value: 0.24 },
+    uGrain: { value: 0.005 },
+    uAberration: { value: 0.0 },
+    uContrast: { value: 1.05 },
     uSaturation: { value: 1.05 },
     uShadowTint: { value: new THREE.Vector3(0.95, 0.99, 1.04) },
     uHighlightTint: { value: new THREE.Vector3(1.04, 1.01, 0.95) },
@@ -145,35 +145,35 @@ export function createCinemaPostPipeline(
   const setTimeOfDay = (tod: TimeOfDay, blackout: boolean) => {
     const u = gradePass.uniforms;
     if (tod === 'morning') {
-      bloomPass.threshold = 0.95;
-      bloomPass.strength = 0.22;
-      bloomPass.radius = 0.46;
-      u.uVignette.value = 0.24;
-      u.uGrain.value = 0.018;
+      bloomPass.threshold = 0.96;
+      bloomPass.strength = 0.12;
+      bloomPass.radius = 0.34;
+      u.uVignette.value = 0.22;
+      u.uGrain.value = 0.005;
       u.uContrast.value = 1.04;
       u.uSaturation.value = 1.04;
-      u.uShadowTint.value.set(0.94, 0.99, 1.05);
-      u.uHighlightTint.value.set(1.05, 1.01, 0.94);
+      u.uShadowTint.value.set(0.95, 0.99, 1.04);
+      u.uHighlightTint.value.set(1.04, 1.01, 0.95);
     } else if (tod === 'dusk') {
-      bloomPass.threshold = 0.88;
-      bloomPass.strength = blackout ? 0.16 : 0.30;
-      bloomPass.radius = 0.54;
-      u.uVignette.value = 0.30;
-      u.uGrain.value = 0.022;
-      u.uContrast.value = 1.08;
-      u.uSaturation.value = 1.1;
+      bloomPass.threshold = 0.9;
+      bloomPass.strength = blackout ? 0.1 : 0.18;
+      bloomPass.radius = 0.4;
+      u.uVignette.value = 0.28;
+      u.uGrain.value = 0.006;
+      u.uContrast.value = 1.07;
+      u.uSaturation.value = 1.09;
       u.uShadowTint.value.set(0.94, 0.92, 1.04);
-      u.uHighlightTint.value.set(1.08, 0.98, 0.88);
+      u.uHighlightTint.value.set(1.07, 0.98, 0.89);
     } else {
-      bloomPass.threshold = blackout ? 0.86 : 0.82;
-      bloomPass.strength = blackout ? 0.2 : 0.38;
-      bloomPass.radius = 0.6;
-      u.uVignette.value = 0.36;
-      u.uGrain.value = 0.028;
-      u.uContrast.value = 1.09;
+      bloomPass.threshold = blackout ? 0.88 : 0.84;
+      bloomPass.strength = blackout ? 0.14 : 0.24;
+      bloomPass.radius = 0.44;
+      u.uVignette.value = 0.34;
+      u.uGrain.value = 0.008;
+      u.uContrast.value = 1.08;
       u.uSaturation.value = 1.03;
-      u.uShadowTint.value.set(0.9, 0.96, 1.08);
-      u.uHighlightTint.value.set(1.06, 0.99, 0.9);
+      u.uShadowTint.value.set(0.91, 0.96, 1.07);
+      u.uHighlightTint.value.set(1.05, 0.99, 0.91);
     }
   };
 

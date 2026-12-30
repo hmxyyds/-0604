@@ -44,6 +44,7 @@ export interface WorldHandles {
   updateOpenWorldCulling: (x: number, z: number) => void;
   resetBarricades: () => void;
   burnBarricadeVisual: (id: string) => THREE.Object3D;
+  startCinemaStreaming: () => void;
 }
 
 function makeTextSign(text: string, bg: string, fg: string, width = 512, height = 128): THREE.CanvasTexture {
@@ -1101,8 +1102,8 @@ export function buildWorld(
 
   // Real PBR textures: instant core WebP first, then progressive 2K cinema PBR + AO + true linear HDRI
   const pbrTargets: PbrMaterialTarget[] = [
-    { material: groundMat, baseName: 'square_paver', repeatX: 42, repeatY: 31, normalScale: 0.75, skipNormalOnLow: true },
-    { material: roadMat, baseName: 'asphalt_road', repeatX: 28, repeatY: 3, normalScale: 0.95, skipNormalOnLow: true },
+    { material: groundMat, baseName: 'square_paver', repeatX: 84, repeatY: 62, normalScale: 0.78, skipNormalOnLow: true },
+    { material: roadMat, baseName: 'asphalt_road', repeatX: 48, repeatY: 4, normalScale: 0.95, skipNormalOnLow: true },
     { material: redWallMat, baseName: 'red_wall', repeatX: 4, repeatY: 1, normalScale: 0.85 },
     { material: hutongMat, baseName: 'hutong_brick', repeatX: 3, repeatY: 1.5, normalScale: 1.05 },
     { material: goldTileMat, baseName: 'gold_tile', repeatX: 8, repeatY: 3, normalScale: 0.75 },
@@ -1388,15 +1389,17 @@ export function buildWorld(
     applyTimeOfDay(lastTod, lastBlackout);
   });
 
-  void streamCinemaPack({
-    root,
-    renderer,
-    targets: pbrTargets,
-    onHdrReady: (hdrs) => {
-      cinemaHdrs = hdrs;
-      applyTimeOfDay(lastTod, lastBlackout);
-    },
-  });
+  const startCinemaStreaming = () => {
+    void streamCinemaPack({
+      root,
+      renderer,
+      targets: pbrTargets,
+      onHdrReady: (hdrs) => {
+        cinemaHdrs = hdrs;
+        applyTimeOfDay(lastTod, lastBlackout);
+      },
+    });
+  };
 
   const applyQuality = (tier: QualityTier) => {
     currentTier = tier;
@@ -1506,5 +1509,6 @@ export function buildWorld(
     updateOpenWorldCulling: (x: number, z: number) => openWorldLayer.updateCulling(x, z),
     resetBarricades,
     burnBarricadeVisual,
+    startCinemaStreaming,
   };
 }

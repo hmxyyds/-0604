@@ -71,7 +71,7 @@ CC BY 3.0 署名文案（bus、megaphone，保留在仓库 credits 中即可）�
 
 ## 第四批（电影级实时 PBR 包 · 全部 Poly Haven CC0）
 
-异步流式加载于 `public/cinema/`（总计约 12 MB；首屏仅按需加载约 8.5 MB 清晨包），不影响核心 ~5 MB 首屏秒开。
+进入游戏后异步流式加载于 `public/cinema/`（总计约 8.8 MB；清晨包约 5.57 MB，标题页零下载，进局后按「路面 → 石板 → 红墙 → HDR + 其余材质」静默升级）。
 
 ### 线性 HDRI 环境天空盒（`public/cinema/hdri/`）
 
@@ -81,14 +81,14 @@ CC BY 3.0 署名文案（bus、megaphone，保留在仓库 credits 中即可）�
 | `dusk.hdr` | Poly Haven `sunset_jhbcentral`（Greg Zaal, Dimitrios Savva，https://polyhaven.com/a/sunset_jhbcentral ） | 1K / 1.50 MB | CC0 1.0 |
 | `night.hdr` | Poly Haven `cobblestone_street_night`（Greg Zaal, Jenelle van Heerden，https://polyhaven.com/a/cobblestone_street_night ） | 1K / 1.68 MB | CC0 1.0 |
 
-### 2K PBR 材质包（`public/cinema/textures/`，Diffuse + nor_gl + Rough + AO 压缩为 WebP）
+### 分级 PBR 材质包（`public/cinema/textures/`，约 4.17 MB，Diffuse + nor_gl + Rough + AO WebP）
 
 | 材质名 | 来源与作者 | 处理 | 许可证 |
 | --- | --- | --- | --- |
-| `asphalt_road_*` | Poly Haven `asphalt_02`（Rob Tuytel，https://polyhaven.com/a/asphalt_02 ） | 原色 2K WebP | CC0 1.0 |
-| `square_paver_*` | Poly Haven `precast_stone_paving`（Dimitrios Savva，https://polyhaven.com/a/precast_stone_paving ） | 原色 2K WebP | CC0 1.0 |
-| `hutong_brick_*` | Poly Haven `brick_4`（Rob Tuytel，https://polyhaven.com/a/brick_4 ） | 调色至老北京青灰砖 | CC0 1.0 |
-| `red_wall_*` | Poly Haven `painted_plaster_wall`（Amal Kumar，https://polyhaven.com/a/painted_plaster_wall ） | 调色至宫墙红，保留真实抹灰肌理 | CC0 1.0 |
-| `white_marble_pillar_*` | Poly Haven `marble_01`（Rob Tuytel，https://polyhaven.com/a/marble_01 ） | 原色 2K WebP | CC0 1.0 |
-| `granite_steps_*` | Poly Haven `granite_tile_03`（Charlotte Baglioni，https://polyhaven.com/a/granite_tile_03 ） | 原色 2K WebP | CC0 1.0 |
-| `concrete_barricade_*` | Poly Haven `concrete_wall_003`（Dimitrios Savva, Rico Cilliers，https://polyhaven.com/a/concrete_wall_003 ） | 原色 2K WebP | CC0 1.0 |
+| `asphalt_road_*` | Poly Haven `asphalt_02`（Rob Tuytel，https://polyhaven.com/a/asphalt_02 ） | 近景核心：1.5K/1K WebP 重压 | CC0 1.0 |
+| `square_paver_*` | Poly Haven `precast_stone_paving`（Dimitrios Savva，https://polyhaven.com/a/precast_stone_paving ） | 近景核心：2K/1K WebP 重压 | CC0 1.0 |
+| `red_wall_*` | Poly Haven `painted_plaster_wall`（Amal Kumar，https://polyhaven.com/a/painted_plaster_wall ） | 近景核心：宫墙红 2K/1K WebP 重压 | CC0 1.0 |
+| `hutong_brick_*` | Poly Haven `brick_4`（Rob Tuytel，https://polyhaven.com/a/brick_4 ） | 次要：老北京青灰砖 1K / 512 AO WebP | CC0 1.0 |
+| `white_marble_pillar_*` | Poly Haven `marble_01`（Rob Tuytel，https://polyhaven.com/a/marble_01 ） | 次要：1K / 512 AO WebP | CC0 1.0 |
+| `granite_steps_*` | Poly Haven `granite_tile_03`（Charlotte Baglioni，https://polyhaven.com/a/granite_tile_03 ） | 次要：1K / 512 AO WebP | CC0 1.0 |
+| `concrete_barricade_*` | Poly Haven `concrete_wall_003`（Dimitrios Savva, Rico Cilliers，https://polyhaven.com/a/concrete_wall_003 ） | 次要：1K / 512 AO WebP | CC0 1.0 |

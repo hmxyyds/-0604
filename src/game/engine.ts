@@ -254,7 +254,7 @@ export class GameEngine {
   // Camera orbit controller
   private followCam = new FollowCameraController();
   private fpvRig = new FirstPersonRig();
-  private drs = new DynamicResolutionController(1.25, 0.72, 1.75);
+  private drs = new DynamicResolutionController(1.5, 1.25, 2.0);
   private lastPlayerYaw = Math.PI;
   private smoothTurnRate = 0;
   private pendingLookX = 0;
@@ -294,6 +294,7 @@ export class GameEngine {
   private lastFrameMs = 0;
   private simTime = 0;
   private lastHudPush = 0;
+  private lastTitleRenderMs = -1;
   private fpsAccum = 0;
   private fpsFrames = 0;
   private fpsEstimate = 60;
@@ -403,6 +404,7 @@ export class GameEngine {
     this.saveData = { ...this.saveData, lastChapterId: chapterId };
     saveGame(this.saveData);
     this.loadChapterScene(def, 'playing');
+    this.world.startCinemaStreaming();
     this.showBanner(`${def.title} — ${def.subtitle}`, 3.8);
     this.pushHud(true);
   }
@@ -413,6 +415,7 @@ export class GameEngine {
     this.openWorldTimeOfDay = this.saveData.openWorld.activeTimeOfDay;
     this.world.setOpenWorldMode(true);
     this.loadOpenWorldScene();
+    this.world.startCinemaStreaming();
     this.showBanner('开放世界 · 自由漫游（靠近光柱接取任务 / 安全屋休整存档）', 4.0);
     this.pushHud(true);
   }
@@ -1159,6 +1162,7 @@ export class GameEngine {
       }
     }
 
+    let shouldRender = this.mode !== 'paused';
     if (this.mode === 'title') {
       this.simTime += dt;
       this.fpvRig.update({
@@ -1173,8 +1177,15 @@ export class GameEngine {
         simTime: this.simTime,
         dt,
       });
-      this.world.updateCrowdSway(this.simTime, dt);
-      this.updateTitleCamera();
+      const ap = getAssetLoadProgress();
+      const titleIntervalMs = ap.total > 0 && ap.loaded < ap.total ? 220 : 40;
+      if (this.lastTitleRenderMs >= 0 && nowMs - this.lastTitleRenderMs < titleIntervalMs) {
+        shouldRender = false;
+      } else {
+        this.lastTitleRenderMs = nowMs;
+        this.world.updateCrowdSway(this.simTime, dt);
+        this.updateTitleCamera();
+      }
     } else if (this.mode === 'playing') {
       this.simTime += dt;
       this.stepSimulation(dt);
@@ -1196,7 +1207,7 @@ export class GameEngine {
       this.fpvRig.root.visible = false;
     }
 
-    if (this.mode !== 'paused') {
+    if (shouldRender) {
       this.post.render(this.simTime);
     }
 
