@@ -3,13 +3,17 @@ import path from 'node:path';
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { MODEL_URLS } from '../src/game/assets.ts';
-import { clampLookDelta } from '../src/game/camera.ts';
+import { FollowCameraController, clampLookDelta } from '../src/game/camera.ts';
 import { CHAPTERS } from '../src/game/chapters.ts';
 import {
+  BIKE_CONSTANTS,
   GUARD_PATROL_ROUTES,
   INTERACTABLES,
+  PLAYER_CONSTANTS,
   SAFE_ZONES,
   STATIC_COLLIDERS,
+  VAN_CONSTANTS,
+  WORLD_BOUNDS,
 } from '../src/game/constants.ts';
 import { buildChapterObjectives, computeChapterGuidance } from '../src/game/guidance.ts';
 import { resolveCircleCollisions } from '../src/game/physics.ts';
@@ -254,6 +258,7 @@ describe('map collider, waypoint, and camera guardrails', () => {
 
 import {
   OPEN_WORLD_BICYCLE_SPAWNS,
+  OPEN_WORLD_BOUNDS,
   OPEN_WORLD_COLLIDERS,
   OPEN_WORLD_GUARD_ROUTES,
   OPEN_WORLD_SAFEHOUSES,
@@ -271,6 +276,98 @@ function isInsideOpenWorldSolid(x: number, z: number, pad = 0): boolean {
       z >= b.minZ - pad &&
       z <= b.maxZ + pad,
   );
+}
+
+function buildReachableGrid(radius: number, step = 0.5): {
+  isReachable: (x: number, z: number) => boolean;
+} {
+  const minX = OPEN_WORLD_BOUNDS.minX + radius;
+  const maxX = OPEN_WORLD_BOUNDS.maxX - radius;
+  const minZ = OPEN_WORLD_BOUNDS.minZ + radius;
+  const maxZ = OPEN_WORLD_BOUNDS.maxZ - radius;
+  const cols = Math.floor((maxX - minX) / step) + 1;
+  const rows = Math.floor((maxZ - minZ) / step) + 1;
+  const blocked = new Uint8Array(cols * rows);
+  const visited = new Uint8Array(cols * rows);
+
+  // Mark blocked cells using exact AABB padding matching resolveCircleCollisions
+  for (const b of OPEN_WORLD_COLLIDERS) {
+    if (b.tankOnly) continue;
+    const c0 = Math.max(0, Math.floor((b.minX - radius - minX) / step));
+    const c1 = Math.min(cols - 1, Math.ceil((b.maxX + radius - minX) / step));
+    const r0 = Math.max(0, Math.floor((b.minZ - radius - minZ) / step));
+    const r1 = Math.min(rows - 1, Math.ceil((b.maxZ + radius - minZ) / step));
+    for (let r = r0; r <= r1; r++) {
+      const base = r * cols;
+      for (let c = c0; c <= c1; c++) {
+        blocked[base + c] = 1;
+      }
+    }
+  }
+
+  const toCol = (x: number) => Math.max(0, Math.min(cols - 1, Math.round((x - minX) / step)));
+  const toRow = (z: number) => Math.max(0, Math.min(rows - 1, Math.round((z - minZ) / step)));
+
+  const startIdx = toRow(16) * cols + toCol(-16);
+  const queue = new Int32Array(cols * rows);
+  let head = 0;
+  let tail = 0;
+  if (!blocked[startIdx]) {
+    visited[startIdx] = 1;
+    queue[tail++] = startIdx;
+  }
+
+  while (head < tail) {
+    const idx = queue[head++];
+    const r = Math.floor(idx / cols);
+    const c = idx - r * cols;
+    if (c > 0) {
+      const n = idx - 1;
+      if (!blocked[n] && !visited[n]) {
+        visited[n] = 1;
+        queue[tail++] = n;
+      }
+    }
+    if (c + 1 < cols) {
+      const n = idx + 1;
+      if (!blocked[n] && !visited[n]) {
+        visited[n] = 1;
+        queue[tail++] = n;
+      }
+    }
+    if (r > 0) {
+      const n = idx - cols;
+      if (!blocked[n] && !visited[n]) {
+        visited[n] = 1;
+        queue[tail++] = n;
+      }
+    }
+    if (r + 1 < rows) {
+      const n = idx + cols;
+      if (!blocked[n] && !visited[n]) {
+        visited[n] = 1;
+        queue[tail++] = n;
+      }
+    }
+  }
+
+  return {
+    isReachable: (x: number, z: number) => {
+      const cr = toRow(z);
+      const cc = toCol(x);
+      // Accept the exact target cell or an immediately adjacent free cell (for wall-flush spots)
+      for (let dr = -2; dr <= 2; dr++) {
+        for (let dc = -2; dc <= 2; dc++) {
+          const r = cr + dr;
+          const c = cc + dc;
+          if (r >= 0 && r < rows && c >= 0 && c < cols && visited[r * cols + c]) {
+            return true;
+          }
+        }
+      }
+      return false;
+    },
+  };
 }
 
 describe('open world districts, vehicles, and missions integrity', () => {
@@ -321,13 +418,153 @@ describe('open world districts, vehicles, and missions integrity', () => {
   });
 
   it('blocks tanks from entering outer west, east, and south open-world districts', () => {
-    const west = resolveCircleCollisions(-82, 40, 2.35, OPEN_WORLD_COLLIDERS, { isTank: true, allowVaultBypass: false });
+    const west = resolveCircleCollisions(-82, 40, 2.35, OPEN_WORLD_COLLIDERS, { isTank: true, allowVaultBypass: false, bounds: OPEN_WORLD_BOUNDS });
     expect(west.x).toBeGreaterThanOrEqual(-74 + 2.35 - 0.05);
 
-    const east = resolveCircleCollisions(82, 40, 2.35, OPEN_WORLD_COLLIDERS, { isTank: true, allowVaultBypass: false });
+    const east = resolveCircleCollisions(82, 40, 2.35, OPEN_WORLD_COLLIDERS, { isTank: true, allowVaultBypass: false, bounds: OPEN_WORLD_BOUNDS });
     expect(east.x).toBeLessThanOrEqual(74 - 2.35 + 0.05);
 
-    const south = resolveCircleCollisions(0, 62, 2.35, OPEN_WORLD_COLLIDERS, { isTank: true, allowVaultBypass: false });
+    const south = resolveCircleCollisions(0, 62, 2.35, OPEN_WORLD_COLLIDERS, { isTank: true, allowVaultBypass: false, bounds: OPEN_WORLD_BOUNDS });
     expect(south.z).toBeLessThanOrEqual(54 - 2.35 + 0.05);
+  });
+
+  it('clamps Side Quest 2 under Classic WORLD_BOUNDS while allowing it under OPEN_WORLD_BOUNDS', () => {
+    const clampedClassic = resolveCircleCollisions(0, 88, PLAYER_CONSTANTS.radius, OPEN_WORLD_COLLIDERS, {
+      isTank: false,
+      allowVaultBypass: false,
+      bounds: WORLD_BOUNDS,
+    });
+    expect(clampedClassic.z).toBeLessThanOrEqual(WORLD_BOUNDS.maxZ - PLAYER_CONSTANTS.radius + 0.001);
+
+    const openPos = resolveCircleCollisions(0, 88, PLAYER_CONSTANTS.radius, OPEN_WORLD_COLLIDERS, {
+      isTank: false,
+      allowVaultBypass: false,
+      bounds: OPEN_WORLD_BOUNDS,
+    });
+    expect(openPos.z).toBeCloseTo(88, 2);
+  });
+
+  it('keeps all districts, safehouses, clinics, and mission steps reachable from spawn for foot, bike, and van', () => {
+    const targets: Array<{ label: string; x: number; z: number }> = [
+      { label: 'sq-speech (0,88)', x: 0, z: 88 },
+      { label: 'safehouse-west', x: -107, z: 56 },
+      { label: 'clinic-east', x: 108, z: 30 },
+      { label: 'safehouse-east', x: 109, z: 69 },
+      { label: 'm2-printshop', x: -26, z: 84 },
+      { label: 'm5-convoy', x: 26, z: 84 },
+      { label: 'm6-nightwatch', x: 0, z: 132 },
+      { label: 'm4-station-west', x: -106, z: -24 },
+      { label: 'm4-station-east', x: 106, z: -24 },
+    ];
+    for (const m of OPEN_WORLD_MISSIONS) {
+      for (const s of m.steps) {
+        targets.push({ label: `${m.id}:${s.label}`, x: s.x, z: s.z });
+      }
+    }
+
+    const actors = [
+      { name: 'foot', radius: PLAYER_CONSTANTS.radius },
+      { name: 'bike', radius: BIKE_CONSTANTS.radius },
+      { name: 'van', radius: VAN_CONSTANTS.radius },
+    ];
+
+    for (const actor of actors) {
+      const grid = buildReachableGrid(actor.radius, 0.5);
+      for (const t of targets) {
+        expect(
+          grid.isReachable(t.x, t.z),
+          `${actor.name} (r=${actor.radius}) cannot reach ${t.label} at (${t.x}, ${t.z})`,
+        ).toBe(true);
+      }
+    }
+  });
+});
+
+describe('first-person camera controller', () => {
+  it('applies wider FOV on foot and vehicles, pitches up on negative Y drag, and honors headBob toggle', () => {
+    const cam = new THREE.PerspectiveCamera(60, 16 / 9, 0.2, 220);
+    const ctrl = new FollowCameraController();
+    ctrl.reset(Math.PI);
+    ctrl.setMode('first', Math.PI);
+
+    // Step multiple frames on foot moving forward with headBob disabled
+    const eyeYs: number[] = [];
+    for (let i = 0; i < 20; i++) {
+      ctrl.update(cam, {
+        dt: 0.1,
+        mode: 'first',
+        headBob: false,
+        simTime: i * 0.1,
+        focusX: 0,
+        focusY: 1.65,
+        focusZ: 0,
+        groundY: 0,
+        moveSpeed: 5.4,
+        playerYaw: Math.PI,
+        ridingBike: false,
+        lookDeltaX: 0,
+        lookDeltaY: 0,
+        zoomDelta: 0,
+        shakeIntensity: 0,
+        staticColliders: [],
+        tanks: [],
+        apcs: [],
+      });
+      eyeYs.push(cam.position.y);
+    }
+    expect(cam.fov).toBeCloseTo(72, 1);
+    expect(Math.max(...eyeYs) - Math.min(...eyeYs)).toBeLessThan(0.0001);
+
+    // Dragging up (lookDeltaY < 0) should raise look direction above eye level
+    ctrl.update(cam, {
+      dt: 0.016,
+      mode: 'first',
+      headBob: false,
+      simTime: 2.1,
+      focusX: 0,
+      focusY: 1.65,
+      focusZ: 0,
+      groundY: 0,
+      moveSpeed: 0,
+      playerYaw: Math.PI,
+      ridingBike: false,
+      lookDeltaX: 0,
+      lookDeltaY: -0.1,
+      zoomDelta: 0,
+      shakeIntensity: 0,
+      staticColliders: [],
+      tanks: [],
+      apcs: [],
+    });
+    const dir = new THREE.Vector3();
+    cam.getWorldDirection(dir);
+    expect(ctrl.fpvPitch).toBeGreaterThan(0);
+    expect(dir.y).toBeGreaterThan(0.05);
+
+    // Switching to van converges FOV toward >= 78
+    for (let i = 0; i < 20; i++) {
+      ctrl.update(cam, {
+        dt: 0.1,
+        mode: 'first',
+        headBob: true,
+        simTime: 2.2 + i * 0.1,
+        focusX: 0,
+        focusY: 1.65,
+        focusZ: 0,
+        groundY: 0,
+        moveSpeed: 8,
+        playerYaw: Math.PI,
+        ridingBike: true,
+        vehicleKind: 'van',
+        lookDeltaX: 0,
+        lookDeltaY: 0,
+        zoomDelta: 0,
+        shakeIntensity: 0,
+        staticColliders: [],
+        tanks: [],
+        apcs: [],
+      });
+    }
+    expect(cam.fov).toBeGreaterThanOrEqual(79.5);
   });
 });

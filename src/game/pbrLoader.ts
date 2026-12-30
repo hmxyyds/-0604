@@ -118,13 +118,17 @@ export async function loadGlbCrowdClusters(
   const mixers: THREE.AnimationMixer[] = [];
   // Keep 12 lively animated citizens across the 4 plaza clusters (cuts mobile skinning & draw calls in half!)
   const chosen = transforms.filter((_, i) => i % 3 === 0);
+  const loaded = await Promise.all(
+    chosen.map(async (tr, i) => {
+      const key = availableKeys[i % availableKeys.length];
+      const asset = await loadGltfAsset(key);
+      return asset ? { tr, i, asset } : null;
+    }),
+  );
 
-  for (let i = 0; i < chosen.length; i++) {
-    const tr = chosen[i];
-    const key = availableKeys[i % availableKeys.length];
-    const asset = await loadGltfAsset(key);
-    if (!asset) continue;
-
+  for (const item of loaded) {
+    if (!item) continue;
+    const { tr, i, asset } = item;
     asset.scene.traverse((o) => {
       if ((o as THREE.Mesh).isMesh) {
         o.castShadow = false;

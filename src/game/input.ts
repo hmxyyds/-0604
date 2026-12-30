@@ -5,6 +5,7 @@ export interface InputSnapshot {
   crouch: boolean;
   interactHeld: boolean;
   vaultPressed: boolean;
+  cameraTogglePressed: boolean;
   lookDeltaX: number;
   lookDeltaY: number;
   zoomDelta: number;
@@ -18,6 +19,7 @@ export class InputManager {
   private touchCrouch = false;
   private touchInteract = false;
   private vaultQueued = false;
+  private cameraToggleQueued = false;
   private crouchToggled = false;
   private lookDeltaX = 0;
   private lookDeltaY = 0;
@@ -63,6 +65,9 @@ export class InputManager {
       }
       if (code === 'KeyC' && !e.repeat) {
         this.crouchToggled = !this.crouchToggled;
+      }
+      if (code === 'KeyV' && !e.repeat) {
+        this.cameraToggleQueued = true;
       }
       this.keys.add(code);
     };
@@ -247,12 +252,14 @@ export class InputManager {
       crouch: this.crouchToggled,
       interactHeld: this.touchInteract || this.keys.has('KeyE'),
       vaultPressed: this.vaultQueued,
+      cameraTogglePressed: this.cameraToggleQueued,
       lookDeltaX: this.lookDeltaX,
       lookDeltaY: this.lookDeltaY,
       zoomDelta: this.zoomDelta,
     };
 
     this.vaultQueued = false;
+    this.cameraToggleQueued = false;
     this.lookDeltaX = 0;
     this.lookDeltaY = 0;
     this.zoomDelta = 0;

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type {
+  CameraMode,
   ChapterDef,
   ChapterId,
   DistrictId,
@@ -35,9 +36,11 @@ import {
   TANK_PATROL_WAYPOINTS,
   VAN_CONSTANTS,
   WANTED_CONSTANTS,
+  WORLD_BOUNDS,
 } from './constants.ts';
 import {
   OPEN_WORLD_BICYCLE_SPAWNS,
+  OPEN_WORLD_BOUNDS,
   OPEN_WORLD_COLLIDERS,
   OPEN_WORLD_GUARD_ROUTES,
   OPEN_WORLD_HUTONG_REGIONS,
@@ -407,6 +410,36 @@ export class GameEngine {
     return next;
   }
 
+  public returnToSafehouse(): void {
+    if (this.entryMode !== 'open_world') return;
+    const sp = this.saveData.openWorld.safehousePos;
+    this.hp = PLAYER_CONSTANTS.maxHp;
+    this.stamina = PLAYER_CONSTANTS.maxStamina;
+    this.playerX = sp.x;
+    this.playerZ = sp.z;
+    this.mountedBikeId = null;
+    this.mountedVehicleKind = null;
+    this.carryingSupply = false;
+    this.playerRig.carryPack.visible = false;
+    this.bikeLean = 0;
+    this.playerSpeed = 0;
+    this.playerRig.group.position.set(this.playerX, getGroundHeight(this.playerX, this.playerZ), this.playerZ);
+    this.playerRig.group.rotation.set(0, Math.PI, 0);
+    this.syncPlayerVisibility();
+    this.followCam.reset(Math.PI, 0.42, 9.8);
+    this.followCam.setMode(this.saveData.settings.cameraMode, this.playerYaw);
+    this.wanted = createWantedState(0, 0);
+    this.survivalRemaining = null;
+    this.mode = 'playing';
+    this.input.setActive(true);
+    this.world.updateShadowFocus(this.playerX, this.playerZ);
+    this.world.updateOpenWorldCulling(this.playerX, this.playerZ);
+    const label = sp.x < 0 ? '西胡同四合院安全屋' : '东街后巷安全屋';
+    this.sound.playChime(true);
+    this.showBanner(`已返回${label} · 生命回满 / 通缉清除`, 3.0);
+    this.pushHud(true);
+  }
+
   public setPaused(paused: boolean): void {
     if (this.mode !== 'playing' && this.mode !== 'paused') return;
     this.mode = paused ? 'paused' : 'playing';
@@ -475,12 +508,40 @@ export class GameEngine {
     saveGame(this.saveData);
   }
 
+  private syncPlayerVisibility(): void {
+    const isVan = this.mountedVehicleKind === 'van';
+    const isFpv = this.saveData.settings.cameraMode === 'first';
+    this.playerRig.group.visible = !isVan && !isFpv;
+  }
+
+  public setCameraMode(mode: CameraMode): void {
+    this.saveData = updateSettings(this.saveData, { cameraMode: mode });
+    this.followCam.setMode(mode, this.playerYaw);
+    this.syncPlayerVisibility();
+    saveGame(this.saveData);
+    this.showBanner(mode === 'first' ? '已切换：第一人称视角（V 键 / 按钮切回）' : '已切换：第三人称视角', 1.8);
+    this.pushHud(true);
+  }
+
+  public toggleCameraMode(): void {
+    const next: CameraMode = this.saveData.settings.cameraMode === 'first' ? 'third' : 'first';
+    this.setCameraMode(next);
+  }
+
+  public setHeadBob(enabled: boolean): void {
+    this.saveData = updateSettings(this.saveData, { headBob: enabled });
+    saveGame(this.saveData);
+    this.pushHud(true);
+  }
+
   public resetSaveData(): SaveData {
     this.saveData = clearSave();
     this.input.setSensitivity(this.saveData.settings.sensitivity);
     this.sound.setMuted(this.saveData.settings.muted);
     this.sound.setVolumes(this.saveData.settings.sfxVolume, this.saveData.settings.ambienceVolume);
     this.haptics.setEnabled(this.saveData.settings.haptics);
+    this.followCam.setMode(this.saveData.settings.cameraMode, this.playerYaw);
+    this.syncPlayerVisibility();
     this.applyQuality(this.saveData.settings.quality);
     this.pushHud(true);
     return this.saveData;
@@ -557,16 +618,46 @@ export class GameEngine {
       const grp = new THREE.Group();
       grp.position.set(x, 0.08, z);
       const ring = new THREE.Mesh(
-        new THREE.RingGeometry(1.1, 1.45, 24),
-        new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.85, side: THREE.DoubleSide }),
+        new THREE.RingGeometry(1.4, 2.05, 28),
+        new THREE.MeshBasicMaterial({
+          color,
+          transparent: true,
+          opacity: 0.92,
+          side: THREE.DoubleSide,
+          fog: false,
+        }),
       );
       ring.rotation.x = -Math.PI / 2;
       const beam = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.16, 0.42, 6.5, 8, 1, true),
-        new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.24, side: THREE.DoubleSide, depthWrite: false }),
+        new THREE.CylinderGeometry(0.32, 0.85, 28, 10, 1, true),
+        new THREE.MeshBasicMaterial({
+          color,
+          transparent: true,
+          opacity: 0.36,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+          fog: false,
+        }),
       );
-      beam.position.y = 3.25;
-      grp.add(ring, beam);
+      beam.position.y = 14;
+      const core = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.09, 0.14, 28, 8, 1, true),
+        new THREE.MeshBasicMaterial({
+          color: 0xfff3c4,
+          transparent: true,
+          opacity: 0.55,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+          fog: false,
+        }),
+      );
+      core.position.y = 14;
+      const diamond = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.55, 0),
+        new THREE.MeshBasicMaterial({ color: 0xffe07d, fog: false }),
+      );
+      diamond.position.y = 3.6;
+      grp.add(ring, beam, core, diamond);
       this.owBeaconGroup.add(grp);
     };
 
@@ -681,6 +772,8 @@ export class GameEngine {
     this.playerZ = spawn.z;
     this.playerYaw = Math.PI;
     this.followCam.reset(this.playerYaw, 0.42, 9.8);
+    this.followCam.setMode(this.saveData.settings.cameraMode, this.playerYaw);
+    this.syncPlayerVisibility();
     this.pendingLookX = 0;
     this.pendingLookY = 0;
     this.pendingZoom = 0;
@@ -755,6 +848,13 @@ export class GameEngine {
     this.playerZ = def.playerSpawn.z;
     this.playerYaw = def.playerYaw;
     this.followCam.reset(def.playerYaw, 0.42, 9.4);
+    if (nextMode === 'title') {
+      this.followCam.setMode('third', def.playerYaw);
+      this.playerRig.group.visible = true;
+    } else {
+      this.followCam.setMode(this.saveData.settings.cameraMode, def.playerYaw);
+      this.syncPlayerVisibility();
+    }
     this.pendingLookX = 0;
     this.pendingLookY = 0;
     this.pendingZoom = 0;
@@ -995,6 +1095,10 @@ export class GameEngine {
     return [...base, ...activeBars];
   }
 
+  private getActiveBounds() {
+    return this.entryMode === 'open_world' ? OPEN_WORLD_BOUNDS : WORLD_BOUNDS;
+  }
+
   private isInSafeHutong(x: number, z: number): boolean {
     if (isInHutong(x, z)) return true;
     if (this.entryMode !== 'open_world') return false;
@@ -1011,12 +1115,15 @@ export class GameEngine {
     this.lastFrameMs = nowMs;
     const dt = Math.min(0.05, Math.max(0.001, rawDt));
 
-    this.fpsAccum += dt;
-    this.fpsFrames++;
-    if (this.fpsAccum >= 0.6) {
-      this.fpsEstimate = Math.round(this.fpsFrames / this.fpsAccum);
-      this.fpsAccum = 0;
-      this.fpsFrames = 0;
+    if (this.mode !== 'paused') {
+      // Use real frame interval (capped at 1s to ignore tab sleep) so FPS reads accurately even below 20 FPS
+      this.fpsAccum += Math.min(1.0, Math.max(0.001, rawDt));
+      this.fpsFrames++;
+      if (this.fpsAccum >= 0.6) {
+        this.fpsEstimate = Math.max(1, Math.round(this.fpsFrames / this.fpsAccum));
+        this.fpsAccum = 0;
+        this.fpsFrames = 0;
+      }
     }
 
     if (this.mode === 'title') {
@@ -1120,11 +1227,15 @@ export class GameEngine {
     }
 
     const inp = this.input.poll();
+    if (inp.cameraTogglePressed) {
+      this.toggleCameraMode();
+    }
     this.pendingLookX += inp.lookDeltaX;
     this.pendingLookY += inp.lookDeltaY;
     this.pendingZoom += inp.zoomDelta;
 
     const colliders = this.getSolidColliders();
+    const activeBounds = this.getActiveBounds();
     const interactJustPressed = inp.interactHeld && !this.prevInteractHeld;
     this.prevInteractHeld = inp.interactHeld;
 
@@ -1145,14 +1256,14 @@ export class GameEngine {
           sideZ,
           PLAYER_CONSTANTS.radius,
           colliders,
-          { isTank: false, allowVaultBypass: false },
+          { isTank: false, allowVaultBypass: false, bounds: activeBounds },
         );
         this.playerX = dismountPos.x;
         this.playerZ = dismountPos.z;
         if (bike) bike.rig.basketSupply.visible = false;
         this.mountedBikeId = null;
         this.mountedVehicleKind = null;
-        this.playerRig.group.visible = true;
+        this.syncPlayerVisibility();
         this.bikeLean = 0;
         this.playerRig.group.rotation.z = 0;
         this.playerRig.carryPack.visible = this.carryingSupply;
@@ -1169,7 +1280,7 @@ export class GameEngine {
           this.playerZ = nearbyVan.z;
           this.playerYaw = nearbyVan.yaw;
           this.playerRig.carryPack.visible = false;
-          this.playerRig.group.visible = false;
+          this.syncPlayerVisibility();
           this.haptics.light();
           this.showBanner('已进入货运厢车！载货不减速且抗打击更强，按 E 下车', 2.6);
         } else if (nearbyBike) {
@@ -1180,6 +1291,7 @@ export class GameEngine {
           this.playerZ = nearbyBike.z;
           this.playerYaw = nearbyBike.yaw;
           this.playerRig.carryPack.visible = false;
+          this.syncPlayerVisibility();
           nearbyBike.rig.basketSupply.visible = this.carryingSupply;
           this.sound.playBikeBell();
           this.haptics.bikeBell();
@@ -1229,7 +1341,7 @@ export class GameEngine {
             this.playerZ + (dirZ / len) * PLAYER_CONSTANTS.vaultDistance,
             PLAYER_CONSTANTS.radius,
             this.entryMode === 'open_world' ? OPEN_WORLD_COLLIDERS : STATIC_COLLIDERS,
-            { isTank: false, allowVaultBypass: true },
+            { isTank: false, allowVaultBypass: true, bounds: activeBounds },
           );
           this.vaultEndX = target.x;
           this.vaultEndZ = target.z;
@@ -1252,7 +1364,8 @@ export class GameEngine {
         this.applyPlayerDamage(dmgRate * dt, false);
       }
 
-      // Camera-relative ground movement (on foot or riding bicycle)
+      // Camera-relative ground movement (on foot or riding bicycle / van)
+      const isFpvOnFoot = this.saveData.settings.cameraMode === 'first' && !inVehicle;
       const forwardX = -Math.sin(this.followCam.yaw);
       const forwardZ = -Math.cos(this.followCam.yaw);
       const rightX = Math.cos(this.followCam.yaw);
@@ -1314,20 +1427,25 @@ export class GameEngine {
           this.playerZ + wishZ * maxSpd * dt,
           moveRadius,
           colliders,
-          { isTank: false, allowVaultBypass: false },
+          { isTank: false, allowVaultBypass: false, bounds: activeBounds },
         );
         this.playerX = next.x;
         this.playerZ = next.z;
-        const targetYaw = Math.atan2(-wishX, -wishZ);
-        let diff = targetYaw - this.playerYaw;
-        while (diff > Math.PI) diff -= Math.PI * 2;
-        while (diff < -Math.PI) diff += Math.PI * 2;
-        turnDelta = diff * Math.min(1, dt * (drivingVan ? 6.2 : ridingBike ? 8.5 : 11));
-        this.playerYaw += turnDelta;
+        if (isFpvOnFoot) {
+          this.playerYaw = this.followCam.yaw;
+        } else {
+          const targetYaw = Math.atan2(-wishX, -wishZ);
+          let diff = targetYaw - this.playerYaw;
+          while (diff > Math.PI) diff -= Math.PI * 2;
+          while (diff < -Math.PI) diff += Math.PI * 2;
+          turnDelta = diff * Math.min(1, dt * (drivingVan ? 6.2 : ridingBike ? 8.5 : 11));
+          this.playerYaw += turnDelta;
+        }
         this.playerSpeed = maxSpd * Math.min(1, wishMag);
         if (ridingBike) this.sound.playBikeTick(this.playerSpeed);
         else if (!drivingVan) this.sound.playFootstep(sprinting, effectiveCrouch);
       } else {
+        if (isFpvOnFoot) this.playerYaw = this.followCam.yaw;
         this.playerSpeed *= drivingVan ? 0.92 : ridingBike ? 0.9 : 0.72;
         if (ridingBike && this.playerSpeed > 1.4) this.sound.playBikeTick(this.playerSpeed * 0.75);
       }
@@ -1813,13 +1931,14 @@ export class GameEngine {
       const mx = tx - g.x;
       const mz = tz - g.z;
       const mlen = Math.hypot(mx, mz);
+      const activeBounds = this.getActiveBounds();
       if (mlen > 0.25) {
         const next = resolveCircleCollisions(
           g.x + (mx / mlen) * spd * dt,
           g.z + (mz / mlen) * spd * dt,
           ENEMY_CONSTANTS.guardRadius,
           colliders,
-          { isTank: false, allowVaultBypass: false },
+          { isTank: false, allowVaultBypass: false, bounds: activeBounds },
         );
         g.x = next.x;
         g.z = next.z;
@@ -1843,7 +1962,13 @@ export class GameEngine {
       if (!inUnderpass && dist < 1.18 && g.hitCooldown <= 0 && (this.wanted.level >= 1 || g.role === 'baton')) {
         g.hitCooldown = ENEMY_CONSTANTS.batonHitCooldown;
         const rawDmg = g.role === 'baton' ? ENEMY_CONSTANTS.batonDamage : 8;
-        this.applyPlayerDamage(this.mountedBikeId ? rawDmg * BIKE_CONSTANTS.damageReduction : rawDmg, true);
+        const dmgMult =
+          this.mountedVehicleKind === 'van'
+            ? VAN_CONSTANTS.damageReduction
+            : this.mountedBikeId
+              ? BIKE_CONSTANTS.damageReduction
+              : 1.0;
+        this.applyPlayerDamage(rawDmg * dmgMult, true);
         if (this.wanted.level === 0) {
           this.wanted = applyWantedDelta(this.wanted, 1.05);
         }
@@ -1853,7 +1978,7 @@ export class GameEngine {
           this.playerZ + (dz / (dist || 1)) * 1.4,
           PLAYER_CONSTANTS.radius,
           colliders,
-          { isTank: false, allowVaultBypass: false },
+          { isTank: false, allowVaultBypass: false, bounds: activeBounds },
         );
         this.playerX = push.x;
         this.playerZ = push.z;
@@ -1897,6 +2022,7 @@ export class GameEngine {
     }
 
     // 3. Tanks pursue on Chang'an Ave & open square (strictly excluded from narrow hutongs!)
+    const activeBounds = this.getActiveBounds();
     for (const tk of this.tanks) {
       const pdx = this.playerX - tk.x;
       const pdz = this.playerZ - tk.z;
@@ -1907,7 +2033,7 @@ export class GameEngine {
         !inUnderpass &&
         !inCrowdCrouched &&
         pdist <= ENEMY_CONSTANTS.tankSightRange &&
-        hasLineOfSight(tk.x, tk.z, this.playerX, this.playerZ, STATIC_COLLIDERS);
+        hasLineOfSight(tk.x, tk.z, this.playerX, this.playerZ, colliders);
 
       if (canSee) {
         anySpotted = true;
@@ -1942,7 +2068,7 @@ export class GameEngine {
           tk.z + fz * ENEMY_CONSTANTS.tankSpeed * dt,
           ENEMY_CONSTANTS.tankRadius,
           colliders,
-          { isTank: true, allowVaultBypass: false },
+          { isTank: true, allowVaultBypass: false, bounds: activeBounds },
         );
         tk.x = next.x;
         tk.z = next.z;
@@ -1976,7 +2102,7 @@ export class GameEngine {
           this.playerZ + (pdz / (pdist || 1)) * 2.6,
           PLAYER_CONSTANTS.radius,
           colliders,
-          { isTank: false, allowVaultBypass: false },
+          { isTank: false, allowVaultBypass: false, bounds: activeBounds },
         );
         this.playerX = push.x;
         this.playerZ = push.z;
@@ -2079,7 +2205,7 @@ export class GameEngine {
         this.playerZ = sp.z;
         this.mountedBikeId = null;
         this.mountedVehicleKind = null;
-        this.playerRig.group.visible = true;
+        this.syncPlayerVisibility();
         this.carryingSupply = false;
         this.playerRig.carryPack.visible = false;
         this.wanted = createWantedState(0, 0);
@@ -2163,12 +2289,18 @@ export class GameEngine {
     this.pendingZoom = 0;
     this.followCam.update(this.camera, {
       dt,
+      mode: this.saveData.settings.cameraMode,
+      headBob: this.saveData.settings.headBob,
+      simTime: this.simTime,
       focusX: this.playerX,
       focusY,
       focusZ: this.playerZ,
+      groundY: getGroundHeight(this.playerX, this.playerZ),
       moveSpeed: this.playerSpeed,
       playerYaw: this.playerYaw,
       ridingBike: this.mountedBikeId !== null,
+      vehicleKind: this.mountedVehicleKind,
+      crouching: !this.mountedBikeId && this.input.isCrouchToggled(),
       lookDeltaX: lookX,
       lookDeltaY: lookY,
       zoomDelta: zoom,
@@ -2377,12 +2509,13 @@ export class GameEngine {
       const dx = guidance.waypoint.x - this.playerX;
       const dz = guidance.waypoint.z - this.playerZ;
       const len = Math.hypot(dx, dz) || 1;
-      const pulse = 1.38 + Math.sin(this.simTime * 5.2) * 0.14;
+      const distAhead = this.saveData.settings.cameraMode === 'first' ? 2.5 : 1.85;
+      const hoverY = getGroundHeight(this.playerX, this.playerZ) + 0.16 + Math.sin(this.simTime * 4.0) * 0.04;
       this.waypointArrow.visible = true;
       this.waypointArrow.position.set(
-        this.playerX + (dx / len) * pulse,
-        0.14,
-        this.playerZ + (dz / len) * pulse,
+        this.playerX + (dx / len) * distAhead,
+        hoverY,
+        this.playerZ + (dz / len) * distAhead,
       );
       this.waypointArrow.rotation.y = Math.atan2(-dx, -dz);
     } else {
@@ -2430,6 +2563,8 @@ export class GameEngine {
       fpsEstimate: this.fpsEstimate,
       disguiseActive: this.disguiseTimer > 0,
       muted: this.saveData.settings.muted,
+      cameraMode: this.saveData.settings.cameraMode,
+      headBob: this.saveData.settings.headBob,
       assetProgress: getAssetLoadProgress(),
     };
     this.onHudUpdate(snap, this.saveData);

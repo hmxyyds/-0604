@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { Aabb2D } from '../types.ts';
+import type { Aabb2D, CameraMode, VehicleKind } from '../types.ts';
 import { distance2D } from './physics.ts';
 
 export interface CameraObstacleRef {
@@ -9,12 +9,18 @@ export interface CameraObstacleRef {
 
 export interface CameraUpdateInput {
   dt: number;
+  mode?: CameraMode;
+  headBob?: boolean;
+  simTime?: number;
   focusX: number;
   focusY: number;
   focusZ: number;
+  groundY?: number;
   moveSpeed: number;
   playerYaw: number;
   ridingBike: boolean;
+  vehicleKind?: VehicleKind | null;
+  crouching?: boolean;
   lookDeltaX: number;
   lookDeltaY: number;
   zoomDelta: number;
@@ -37,28 +43,47 @@ function normalizeAngleDiff(target: number, current: number): number {
 }
 
 /**
- * Third-person orbit camera with clamped drag deltas, pinch/wheel zoom,
- * gentle auto-follow behind the player/bike (pauses 2s after manual look),
- * speed-reactive distance & FOV pull-back, and obstacle occlusion avoidance.
+ * Dual-mode camera supporting both third-person orbit and first-person perspective
+ * (on foot, bicycle, and cargo van) with clamped drag deltas, pinch/wheel zoom,
+ * gentle auto-follow, optional head bobbing, and speed-reactive FOV.
  */
 export class FollowCameraController {
   public yaw = Math.PI;
   public pitch = 0.42;
+  public fpvPitch = 0;
   public distance = 9.4;
   private manualCooldown = 0;
   private currentDistance = 9.4;
   private currentFov = 60;
+  private lastMode: CameraMode = 'third';
 
   public reset(yaw: number, pitch = 0.42, distance = 9.4): void {
     this.yaw = yaw;
     this.pitch = pitch;
+    this.fpvPitch = 0;
     this.distance = distance;
     this.currentDistance = distance;
     this.manualCooldown = 0;
     this.currentFov = 60;
   }
 
+  public setMode(mode: CameraMode, playerYaw?: number): void {
+    if (mode !== this.lastMode) {
+      this.lastMode = mode;
+      if (mode === 'first') {
+        this.fpvPitch = 0;
+        if (playerYaw !== undefined) this.yaw = playerYaw;
+        this.manualCooldown = 0;
+      }
+    }
+  }
+
   public update(camera: THREE.PerspectiveCamera, input: CameraUpdateInput): void {
+    const mode: CameraMode = input.mode ?? 'third';
+    if (mode !== this.lastMode) {
+      this.setMode(mode, input.playerYaw);
+    }
+
     const dx = clampLookDelta(input.lookDeltaX, 0.14);
     const dy = clampLookDelta(input.lookDeltaY, 0.14);
     const hasManualLook = Math.abs(dx) > 0.0008 || Math.abs(dy) > 0.0008;
@@ -69,6 +94,65 @@ export class FollowCameraController {
     }
 
     this.yaw -= dx;
+
+    if (mode === 'first') {
+      // Dragging up (dy < 0) pitches look direction upward (+fpvPitch)
+      this.fpvPitch = Math.max(-0.82, Math.min(0.82, this.fpvPitch - dy));
+
+      const inVehicle = Boolean(input.vehicleKind) || input.ridingBike;
+      const isVan = input.vehicleKind === 'van';
+      // Gently align camera forward when riding/driving after manual look pause
+      if (inVehicle && this.manualCooldown <= 0 && input.moveSpeed > 2.2) {
+        const diff = normalizeAngleDiff(input.playerYaw, this.yaw);
+        this.yaw += diff * Math.min(1, input.dt * (isVan ? 2.8 : 2.2));
+      }
+
+      const speedRatio = inVehicle ? Math.max(0, Math.min(1, (input.moveSpeed - 4) / 10)) : 0;
+      const desiredFov = inVehicle ? 78 + speedRatio * 5 : 72;
+      this.currentFov += (desiredFov - this.currentFov) * Math.min(1, input.dt * 6.5);
+      if (Math.abs(camera.fov - this.currentFov) > 0.05) {
+        camera.fov = this.currentFov;
+        camera.updateProjectionMatrix();
+      }
+
+      const baseGround = input.groundY ?? Math.max(0, input.focusY - 1.65);
+      let eyeHeight = input.crouching ? 1.16 : 1.62;
+      let forwardOffset = 0.14;
+      if (isVan) {
+        eyeHeight = 1.66;
+        forwardOffset = 1.08;
+      } else if (inVehicle) {
+        eyeHeight = 1.5;
+        forwardOffset = 0.34;
+      }
+
+      // Subtle optional breathing / stride bob for immersion without inducing dizziness
+      let bobY = 0;
+      if (input.headBob !== false && input.moveSpeed > 0.6) {
+        const t = input.simTime ?? 0;
+        const amp = isVan ? 0.015 : inVehicle ? 0.025 : input.crouching ? 0.022 : 0.042;
+        const freq = isVan ? 14 : inVehicle ? 9.5 : input.moveSpeed > 6 ? 11.5 : 8.2;
+        bobY = Math.sin(t * freq) * amp * Math.min(1, input.moveSpeed / 5);
+      }
+
+      const fwdX = -Math.sin(this.yaw);
+      const fwdZ = -Math.cos(this.yaw);
+      const cosP = Math.cos(this.fpvPitch);
+      const sinP = Math.sin(this.fpvPitch);
+
+      const shakeX = (Math.random() - 0.5) * input.shakeIntensity * 0.28;
+      const shakeY = (Math.random() - 0.5) * input.shakeIntensity * 0.2;
+
+      const eyeX = input.focusX + fwdX * forwardOffset + shakeX;
+      const eyeY = baseGround + eyeHeight + bobY + shakeY;
+      const eyeZ = input.focusZ + fwdZ * forwardOffset;
+
+      camera.position.set(eyeX, eyeY, eyeZ);
+      camera.lookAt(eyeX + fwdX * cosP * 12, eyeY + sinP * 12, eyeZ + fwdZ * cosP * 12);
+      return;
+    }
+
+    // Third-person orbit camera
     this.pitch = Math.max(0.16, Math.min(1.04, this.pitch + dy));
     this.distance = Math.max(5.8, Math.min(15.5, this.distance + input.zoomDelta));
 

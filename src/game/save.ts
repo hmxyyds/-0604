@@ -136,6 +136,8 @@ export function createDefaultSave(defaultQuality: QualityTier = 'medium'): SaveD
       haptics: true,
       sfxVolume: 0.85,
       ambienceVolume: 0.65,
+      cameraMode: 'third',
+      headBob: true,
     },
   };
 }
@@ -236,6 +238,8 @@ export function loadSave(
         haptics: rawSettings.haptics !== undefined ? Boolean(rawSettings.haptics) : true,
         sfxVolume: clampVolume(rawSettings.sfxVolume, 0.85),
         ambienceVolume: clampVolume(rawSettings.ambienceVolume, 0.65),
+        cameraMode: rawSettings.cameraMode === 'first' ? 'first' : 'third',
+        headBob: rawSettings.headBob !== undefined ? Boolean(rawSettings.headBob) : true,
       },
     };
   } catch {
@@ -290,6 +294,11 @@ export function updateSettings(
         patch.ambienceVolume !== undefined
           ? clampVolume(patch.ambienceVolume, data.settings.ambienceVolume)
           : data.settings.ambienceVolume,
+      cameraMode:
+        patch.cameraMode === 'first' || patch.cameraMode === 'third'
+          ? patch.cameraMode
+          : data.settings.cameraMode,
+      headBob: patch.headBob !== undefined ? Boolean(patch.headBob) : data.settings.headBob,
     },
   };
 }

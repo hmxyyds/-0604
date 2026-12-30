@@ -1,10 +1,18 @@
 import type { Aabb2D, Vec2 } from '../types.ts';
 import { HUTONG_REGIONS, WORLD_BOUNDS } from './constants.ts';
 
+export interface WorldBounds2D {
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+}
+
 export interface CollisionOptions {
   isTank: boolean;
   allowVaultBypass: boolean;
   ignoreIds?: Set<string>;
+  bounds?: WorldBounds2D;
 }
 
 /**
@@ -18,8 +26,9 @@ export function resolveCircleCollisions(
   colliders: Aabb2D[],
   options: CollisionOptions,
 ): Vec2 {
-  let rx = Math.max(WORLD_BOUNDS.minX + radius, Math.min(WORLD_BOUNDS.maxX - radius, x));
-  let rz = Math.max(WORLD_BOUNDS.minZ + radius, Math.min(WORLD_BOUNDS.maxZ - radius, z));
+  const b = options.bounds ?? WORLD_BOUNDS;
+  let rx = Math.max(b.minX + radius, Math.min(b.maxX - radius, x));
+  let rz = Math.max(b.minZ + radius, Math.min(b.maxZ - radius, z));
 
   // Run two passes for clean corner sliding inside narrow hutong corridors
   for (let pass = 0; pass < 2; pass++) {
@@ -57,8 +66,8 @@ export function resolveCircleCollisions(
     }
   }
 
-  rx = Math.max(WORLD_BOUNDS.minX + radius, Math.min(WORLD_BOUNDS.maxX - radius, rx));
-  rz = Math.max(WORLD_BOUNDS.minZ + radius, Math.min(WORLD_BOUNDS.maxZ - radius, rz));
+  rx = Math.max(b.minX + radius, Math.min(b.maxX - radius, rx));
+  rz = Math.max(b.minZ + radius, Math.min(b.maxZ - radius, rz));
   return { x: rx, z: rz };
 }
 

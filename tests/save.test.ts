@@ -98,11 +98,19 @@ describe('save system', () => {
     expect(migrated.progress['chapter-1'].bestMomentum).toBe(140);
     expect(migrated.settings.quality).toBe('high');
     expect(migrated.settings.haptics).toBe(false);
+    expect(migrated.settings.cameraMode).toBe('third');
+    expect(migrated.settings.headBob).toBe(true);
     expect(migrated.openWorld.completedMissions).toEqual([]);
     expect(migrated.openWorld.discoveredDistricts).toEqual(['square']);
     expect(migrated.openWorld.activeTimeOfDay).toBe('morning');
 
-    const progressed = updateOpenWorld(migrated, {
+    const camUpdated = updateSettings(migrated, { cameraMode: 'first', headBob: false });
+    saveGame(camUpdated, storage);
+    const camReloaded = loadSave(storage, 'low');
+    expect(camReloaded.settings.cameraMode).toBe('first');
+    expect(camReloaded.settings.headBob).toBe(false);
+
+    const progressed = updateOpenWorld(camReloaded, {
       completedMissions: ['m1-posters'],
       discoveredDistricts: ['square', 'hutong_west'],
       activeTimeOfDay: 'dusk',
@@ -114,5 +122,7 @@ describe('save system', () => {
     expect(reloaded.openWorld.discoveredDistricts).toContain('hutong_west');
     expect(reloaded.openWorld.activeTimeOfDay).toBe('dusk');
     expect(reloaded.openWorld.openWorldMomentum).toBe(85);
+    expect(reloaded.settings.cameraMode).toBe('first');
+    expect(reloaded.settings.headBob).toBe(false);
   });
 });

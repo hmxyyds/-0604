@@ -134,6 +134,7 @@ export function buildOpenWorldLayer(textures: ProceduralTextureSet): OpenWorldLa
   });
 
   // Render outer district colliders 1:1 from OPEN_WORLD_STATIC_EXTRA (zero drift!)
+  const winMat = new THREE.MeshStandardMaterial({ color: 0x26313d, roughness: 0.35, metalness: 0.45 });
   for (const box of OPEN_WORLD_STATIC_EXTRA) {
     if (box.tankOnly) continue;
     const w = box.maxX - box.minX;
@@ -154,11 +155,28 @@ export function buildOpenWorldLayer(textures: ProceduralTextureSet): OpenWorldLa
     building.add(mesh);
 
     const cap = new THREE.Mesh(
-      new THREE.BoxGeometry(w + 0.5, 0.42, d + 0.5),
+      new THREE.BoxGeometry(w + 0.36, 0.72, d + 0.36),
       box.kind === 'city_wall' ? goldRoofMat : roofMat,
     );
-    cap.position.set(0, box.height + 0.21, 0);
+    cap.position.set(0, box.height + 0.24, 0);
     building.add(cap);
+
+    // Subtle facade windows on non-wall buildings so street edges never look blank
+    if (box.kind !== 'city_wall' && w >= 12 && box.height >= 5.5) {
+      const cols = Math.min(5, Math.max(2, Math.floor(w / 6)));
+      const rows = box.height >= 8.5 ? 2 : 1;
+      for (let r = 0; r < rows; r++) {
+        const wy = rows === 2 ? 2.8 + r * 3.1 : Math.min(3.2, box.height * 0.52);
+        for (let c = 0; c < cols; c++) {
+          const wx = (c - (cols - 1) / 2) * (w / (cols + 0.6));
+          const winF = new THREE.Mesh(new THREE.BoxGeometry(1.65, 1.85, 0.14), winMat);
+          winF.position.set(wx, wy, d / 2 + 0.03);
+          const winB = winF.clone();
+          winB.position.z = -d / 2 - 0.03;
+          building.add(winF, winB);
+        }
+      }
+    }
 
     building.position.set(cx, 0, cz);
     registerCull(building, cx, cz, 145);

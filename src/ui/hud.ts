@@ -57,6 +57,8 @@ export class HudController {
   private tutorialTextEl: HTMLDivElement | null = null;
   private waypointChip: HTMLDivElement | null = null;
   private quickMuteBtn: HTMLButtonElement | null = null;
+  private cameraModeBtn: HTMLButtonElement | null = null;
+  private fpvReticle: HTMLDivElement | null = null;
   private titleAssetProgressEl: HTMLSpanElement | null = null;
   private minimapBg: HTMLCanvasElement | null = null;
   private owMinimapBg: HTMLCanvasElement | null = null;
@@ -73,6 +75,7 @@ export class HudController {
   private lastStarClasses: string[] = [];
   private lastAssetProgressText = '';
   private lastMutedState: boolean | null = null;
+  private lastCameraMode: HudSnapshot['cameraMode'] | null = null;
 
   constructor(root: HTMLElement, engine: GameEngine) {
     this.root = root;
@@ -119,7 +122,7 @@ export class HudController {
   }
 
   public render(snap: HudSnapshot, save: SaveData): void {
-    const saveSig = `${save.unlockedChapters.join(',')}|${save.unlockedEndings.join(',')}|${save.settings.quality}|${save.settings.muted}|${save.settings.sensitivity.toFixed(1)}`;
+    const saveSig = `${save.unlockedChapters.join(',')}|${save.unlockedEndings.join(',')}|${save.settings.quality}|${save.settings.muted}|${save.settings.sensitivity.toFixed(1)}|${save.settings.cameraMode}|${save.settings.headBob}`;
     const needsRebuild = snap.mode !== this.lastMode || (snap.mode !== 'playing' && saveSig !== this.lastSaveSignature);
 
     if (needsRebuild) {
@@ -178,6 +181,8 @@ export class HudController {
     this.tutorialTextEl = null;
     this.waypointChip = null;
     this.quickMuteBtn = null;
+    this.cameraModeBtn = null;
+    this.fpvReticle = null;
     this.titleAssetProgressEl = null;
     this.lastPillsHtml = '';
     this.lastObjHtml = '';
@@ -190,6 +195,7 @@ export class HudController {
     this.lastStarClasses = [];
     this.lastAssetProgressText = '';
     this.lastMutedState = null;
+    this.lastCameraMode = null;
   }
 
   private buildTitleScreen(save: SaveData): void {
@@ -333,6 +339,7 @@ export class HudController {
       <div class="fx-vignette"></div>
       <div class="fx-hit"></div>
       <div class="fx-gas"></div>
+      <div id="fpv-reticle" style="display:${save.settings.cameraMode === 'first' ? 'block' : 'none'};"></div>
 
       <div class="hud-top-left">
         <div class="meter-row">
@@ -370,6 +377,9 @@ export class HudController {
             <span class="star">★</span>
             <span class="star">★</span>
           </div>
+          <button class="btn btn-sm hud-interactive ${save.settings.cameraMode === 'first' ? 'btn-active' : ''}" id="btn-camera-mode" title="切换第一/第三人称 (V)">
+            ${save.settings.cameraMode === 'first' ? '1P' : '3P'}
+          </button>
           <button class="btn btn-sm hud-interactive ${save.settings.muted ? 'btn-active' : ''}" id="btn-quick-mute" title="静音切换">
             ${save.settings.muted ? '🔇' : '🔊'}
           </button>
@@ -405,13 +415,14 @@ export class HudController {
         <button class="act-btn" id="btn-touch-sprint">奔跑<small>Shift</small></button>
       </div>
 
-      <div class="desktop-hint">WASD 移动 · 拖拽鼠标旋转镜头 · Shift 奔跑 · Space 翻越 · C 蹲下隐蔽 · E 长按互动</div>
+      <div class="desktop-hint">WASD 移动 · 拖拽鼠标旋转镜头 · V 切换视角 · Shift 奔跑 · Space 翻越 · C 蹲下隐蔽 · E 长按互动</div>
     `;
 
     this.root.appendChild(layer);
 
     this.fxHit = layer.querySelector('.fx-hit');
     this.fxGas = layer.querySelector('.fx-gas');
+    this.fpvReticle = layer.querySelector('#fpv-reticle');
     this.hpFill = layer.querySelector('#hp-fill');
     this.hpVal = layer.querySelector('#hp-val');
     this.staminaFill = layer.querySelector('#stamina-fill');
@@ -434,6 +445,7 @@ export class HudController {
     this.tutorialCard = layer.querySelector('#tutorial-card');
     this.tutorialStepEl = layer.querySelector('#tutorial-step');
     this.tutorialTextEl = layer.querySelector('#tutorial-text');
+    this.cameraModeBtn = layer.querySelector('#btn-camera-mode');
     this.quickMuteBtn = layer.querySelector('#btn-quick-mute');
 
     layer.querySelector('#btn-dismiss-tutorial')?.addEventListener('click', () => {
@@ -447,6 +459,9 @@ export class HudController {
       layer.querySelector('#joystick-knob'),
     );
 
+    this.cameraModeBtn?.addEventListener('click', () => {
+      this.engine.toggleCameraMode();
+    });
     this.quickMuteBtn?.addEventListener('click', () => {
       const nextMuted = !this.engine.getSaveData().settings.muted;
       this.engine.setMuted(nextMuted);
@@ -514,6 +529,18 @@ export class HudController {
           </div>
         </div>
         <div class="setting-row">
+          <span>视角模式</span>
+          <button id="pause-cam-btn" class="btn btn-sm ${save.settings.cameraMode === 'first' ? 'btn-active' : ''}">
+            ${save.settings.cameraMode === 'first' ? '第一人称' : '第三人称'}
+          </button>
+        </div>
+        <div class="setting-row">
+          <span>视角晃动（防眩晕）</span>
+          <button id="pause-bob-btn" class="btn btn-sm ${save.settings.headBob ? 'btn-active' : ''}">
+            ${save.settings.headBob ? '已开启' : '已关闭'}
+          </button>
+        </div>
+        <div class="setting-row">
           <span>镜头灵敏度</span>
           <input id="sens-slider" type="range" min="0.4" max="2.2" step="0.1" value="${save.settings.sensitivity}" />
         </div>
@@ -557,6 +584,20 @@ export class HudController {
         btn.classList.add('btn-active');
       });
     });
+    backdrop.querySelector('#pause-cam-btn')?.addEventListener('click', (e) => {
+      const next = this.engine.getSaveData().settings.cameraMode === 'first' ? 'third' : 'first';
+      this.engine.setCameraMode(next);
+      const b = e.currentTarget as HTMLButtonElement;
+      b.textContent = next === 'first' ? '第一人称' : '第三人称';
+      b.classList.toggle('btn-active', next === 'first');
+    });
+    backdrop.querySelector('#pause-bob-btn')?.addEventListener('click', (e) => {
+      const next = !this.engine.getSaveData().settings.headBob;
+      this.engine.setHeadBob(next);
+      const b = e.currentTarget as HTMLButtonElement;
+      b.textContent = next ? '已开启' : '已关闭';
+      b.classList.toggle('btn-active', next);
+    });
     backdrop.querySelector<HTMLInputElement>('#sens-slider')?.addEventListener('input', (e) => {
       this.engine.setSensitivity(parseFloat((e.target as HTMLInputElement).value));
     });
@@ -582,7 +623,7 @@ export class HudController {
     });
     backdrop.querySelector('#btn-resume')?.addEventListener('click', () => this.engine.setPaused(false));
     backdrop.querySelector('#btn-restart-ch')?.addEventListener('click', () => {
-      if (isOw) this.engine.startOpenWorld();
+      if (isOw) this.engine.returnToSafehouse();
       else this.engine.startChapter(snap.chapter.id);
     });
     backdrop.querySelector('#btn-back-title')?.addEventListener('click', () =>
@@ -677,6 +718,18 @@ export class HudController {
       this.lastMutedState = snap.muted;
       this.quickMuteBtn.textContent = snap.muted ? '🔇' : '🔊';
       this.quickMuteBtn.classList.toggle('btn-active', snap.muted);
+    }
+
+    if (snap.cameraMode !== this.lastCameraMode) {
+      this.lastCameraMode = snap.cameraMode;
+      const isFpv = snap.cameraMode === 'first';
+      if (this.cameraModeBtn) {
+        this.cameraModeBtn.textContent = isFpv ? '1P' : '3P';
+        this.cameraModeBtn.classList.toggle('btn-active', isFpv);
+      }
+      if (this.fpvReticle) {
+        this.fpvReticle.style.display = isFpv ? 'block' : 'none';
+      }
     }
 
     if (this.crouchBtn) {

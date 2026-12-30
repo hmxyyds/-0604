@@ -25,9 +25,21 @@ export async function loadBatch2WorldProps(
   treeCoords: Array<[number, number]>,
   lampPositions: Array<[number, number]>,
   fallback: Batch2PropHandles['fallbackToHide'],
+  shadowTex?: THREE.CanvasTexture,
 ): Promise<THREE.Group> {
   const extraPropsGroup = new THREE.Group();
   root.add(extraPropsGroup);
+
+  const addGroundAo = (parent: THREE.Object3D, x: number, z: number, sx: number, sz: number, opacity = 0.56) => {
+    if (!shadowTex) return;
+    const disc = new THREE.Mesh(
+      new THREE.PlaneGeometry(sx, sz),
+      new THREE.MeshBasicMaterial({ map: shadowTex, transparent: true, depthWrite: false, opacity }),
+    );
+    disc.rotation.x = -Math.PI / 2;
+    disc.position.set(x, 0.025, z);
+    parent.add(disc);
+  };
 
   // 1. Ceremonial Huabiao columns flanking north gatehouse
   void loadGltfAsset('huabiao').then((sample) => {
@@ -38,6 +50,7 @@ export async function loadBatch2WorldProps(
       if (!a) return;
       a.scene.position.set(hx, 0, -32.5);
       root.add(a.scene);
+      addGroundAo(root, hx, -32.5, 2.4, 2.4, 0.5);
     });
   });
 
@@ -80,10 +93,11 @@ export async function loadBatch2WorldProps(
     specs.forEach(async ([tx, tz, ry]) => {
       const a = await loadGltfAsset('tent');
       if (!a) return;
-      a.scene.position.set(tx, 0, tz);
+      a.scene.position.set(tx, -0.02, tz);
       a.scene.rotation.y = ry;
       a.scene.scale.setScalar(0.85);
       root.add(a.scene);
+      addGroundAo(root, tx, tz, 3.6, 5.2, 0.62);
     });
   });
 
@@ -94,11 +108,12 @@ export async function loadBatch2WorldProps(
     treeCoords.forEach(async ([x, z], i) => {
       const a = await loadGltfAsset('tree');
       if (!a) return;
-      a.scene.position.set(x, 0, z);
+      a.scene.position.set(x, -0.04, z);
       a.scene.rotation.y = (i * 1.7) % (Math.PI * 2);
       const s = 0.92 + (i % 3) * 0.14;
       a.scene.scale.set(s, s, s);
       root.add(a.scene);
+      addGroundAo(root, x, z, 3.8 * s, 3.8 * s, 0.5);
     });
   });
 
@@ -159,7 +174,7 @@ export async function loadBatch2WorldProps(
   // 8. Square storytelling props (small props skip shadow casting to keep mobile FPS smooth!)
   const place = (
     key: 'banner' | 'megaphone' | 'bench' | 'trash_bin' | 'traffic_cone' | 'bus' | 'truck',
-    placements: Array<{ x: number; y?: number; z: number; ry?: number; scale?: number }>,
+    placements: Array<{ x: number; y?: number; z: number; ry?: number; scale?: number; ao?: [number, number] }>,
     intoExtra = true,
     castShadow = false,
   ) => {
@@ -176,6 +191,7 @@ export async function loadBatch2WorldProps(
       if (p.ry) a.scene.rotation.y = p.ry;
       if (p.scale) a.scene.scale.setScalar(p.scale);
       targetParent.add(a.scene);
+      if (p.ao) addGroundAo(targetParent, p.x, p.z, p.ao[0], p.ao[1], 0.54);
     });
   };
 
@@ -188,16 +204,16 @@ export async function loadBatch2WorldProps(
   ]);
   // Always keep collidable benches/trash/vehicles visible (even on low quality!) so colliders never feel invisible
   place('bench', [
-    { x: -29, z: 14, ry: Math.PI / 2 },
-    { x: -29, z: 22, ry: Math.PI / 2 },
-    { x: 29, z: 14, ry: -Math.PI / 2 },
-    { x: 29, z: 22, ry: -Math.PI / 2 },
+    { x: -29, z: 14, ry: Math.PI / 2, ao: [1.1, 2.2] },
+    { x: -29, z: 22, ry: Math.PI / 2, ao: [1.1, 2.2] },
+    { x: 29, z: 14, ry: -Math.PI / 2, ao: [1.1, 2.2] },
+    { x: 29, z: 22, ry: -Math.PI / 2, ao: [1.1, 2.2] },
   ], false, false);
   place('trash_bin', [
-    { x: -34, z: -11 },
-    { x: 34, z: -11 },
-    { x: -24, z: 32 },
-    { x: 24, z: 32 },
+    { x: -34, y: -0.02, z: -11, ao: [0.95, 0.75] },
+    { x: 34, y: -0.02, z: -11, ao: [0.95, 0.75] },
+    { x: -24, y: -0.02, z: 32, ao: [0.95, 0.75] },
+    { x: 24, y: -0.02, z: 32, ao: [0.95, 0.75] },
   ], false, false);
   place('traffic_cone', [
     { x: -13.2, z: -15.1 },
@@ -212,10 +228,10 @@ export async function loadBatch2WorldProps(
 
   // 9. Atmospheric parked vehicles on far avenue staging curbs (always visible to match colliders)
   place('bus', [
-    { x: -58, z: -29.2, ry: Math.PI / 2 },
+    { x: -58, z: -29.2, ry: Math.PI / 2, ao: [11.2, 4.0] },
   ], false, true);
   place('truck', [
-    { x: 58, z: -29.2, ry: -Math.PI / 2 },
+    { x: 58, z: -29.2, ry: -Math.PI / 2, ao: [7.6, 3.6] },
   ], false, true);
 
   return extraPropsGroup;

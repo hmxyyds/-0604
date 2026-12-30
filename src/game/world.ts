@@ -458,17 +458,42 @@ export function buildWorld(
       root.add(createTiledBox(box, graniteMat));
       const plinth = new THREE.Mesh(new THREE.BoxGeometry(53, 1.7, 14), marbleMat);
       plinth.position.set(0, 0.85, 48.2);
-      const cornice = new THREE.Mesh(new THREE.BoxGeometry(51, 1.9, 12.6), goldTileMat);
-      cornice.position.set(0, box.height + 0.8, 48.2);
-      const frieze = new THREE.Mesh(new THREE.BoxGeometry(49.5, 0.8, 12.2), friezeMat);
-      frieze.position.set(0, box.height - 0.1, 48.2);
-      root.add(plinth, cornice, frieze);
-      const colGeo = new THREE.CylinderGeometry(0.55, 0.62, 9.4, 10);
+      const frieze = new THREE.Mesh(new THREE.BoxGeometry(52.2, 0.9, 13.6), friezeMat);
+      frieze.position.set(0, box.height - 0.15, 48.2);
+      const soffit = new THREE.Mesh(new THREE.BoxGeometry(54.2, 0.35, 14.8), roofDarkMat);
+      soffit.position.set(0, box.height + 0.35, 48.2);
+      const cornice = new THREE.Mesh(new THREE.BoxGeometry(54.6, 1.45, 15.0), goldTileMat);
+      cornice.position.set(0, box.height + 1.15, 48.2);
+      root.add(plinth, frieze, soffit, cornice);
+
+      const colGeo = new THREE.CylinderGeometry(0.5, 0.56, 8.2, 10);
+      const colBaseGeo = new THREE.BoxGeometry(1.42, 0.44, 1.42);
+      const colCapGeo = new THREE.BoxGeometry(1.42, 0.42, 1.42);
       for (let cx = -20; cx <= 20; cx += 4) {
+        const cz = box.minZ - 0.25;
+        const cBase = new THREE.Mesh(colBaseGeo, marbleMat);
+        cBase.position.set(cx, 1.92, cz);
         const col = new THREE.Mesh(colGeo, marbleMat);
-        col.position.set(cx, 5.6, box.minZ - 0.55);
+        col.position.set(cx, 6.22, cz);
         col.castShadow = true;
-        root.add(col);
+        const cCap = new THREE.Mesh(colCapGeo, marbleMat);
+        cCap.position.set(cx, 10.42, cz);
+        root.add(cBase, col, cCap);
+      }
+
+      // Dark bronze recessed window bays on east, west & north walls so facades read crisply
+      const winMat = new THREE.MeshStandardMaterial({ color: 0x2a313a, roughness: 0.32, metalness: 0.5 });
+      for (const side of [-1, 1]) {
+        for (const wz of [44.2, 48.2, 52.2]) {
+          const win = new THREE.Mesh(new THREE.BoxGeometry(0.18, 4.2, 2.2), winMat);
+          win.position.set(side * (box.maxX + 0.04), 5.6, wz);
+          root.add(win);
+        }
+      }
+      for (let wx = -18; wx <= 18; wx += 6) {
+        const win = new THREE.Mesh(new THREE.BoxGeometry(2.6, 4.2, 0.18), winMat);
+        win.position.set(wx, 5.6, box.minZ - 0.02);
+        root.add(win);
       }
     } else if (box.kind === 'monument') {
       const step1 = new THREE.Mesh(new THREE.BoxGeometry(15.2, 0.72, 15.2), marbleMat);
@@ -895,15 +920,22 @@ export function buildWorld(
   upgradeMaterialsWithWebp(pbrTargets, true);
   void loadGlbCrowdClusters(crowdBaseTransforms, root, (cluster) => {
     glbCrowd = cluster;
-    const useGlbCrowd = currentTier !== 'low';
-    glbCrowd.root.visible = useGlbCrowd;
-    crowdInstancedMesh.visible = !useGlbCrowd;
-    crowdLegsInst.visible = !useGlbCrowd;
-    crowdHeadsInst.visible = !useGlbCrowd;
-    crowdHairInst.visible = !useGlbCrowd;
+    glbCrowd.root.visible = true;
+    crowdInstancedMesh.visible = false;
+    crowdLegsInst.visible = false;
+    crowdHeadsInst.visible = false;
+    crowdHairInst.visible = false;
+    crowdShadowInst.visible = false;
   });
 
-  void loadBatch2WorldProps(root, barricadeMeshes, treeCoords, lampPositions, fallback).then((grp) => {
+  void loadBatch2WorldProps(
+    root,
+    barricadeMeshes,
+    treeCoords,
+    lampPositions,
+    fallback,
+    textures.contactShadow,
+  ).then((grp) => {
     extraPropsGroup = grp;
     extraPropsGroup.visible = currentTier !== 'low';
   });
@@ -1083,12 +1115,12 @@ export function buildWorld(
       }
     }
     if (glbCrowd) {
-      const useGlbCrowd = tier !== 'low';
-      glbCrowd.root.visible = useGlbCrowd;
-      crowdInstancedMesh.visible = !useGlbCrowd;
-      crowdLegsInst.visible = !useGlbCrowd;
-      crowdHeadsInst.visible = !useGlbCrowd;
-      crowdHairInst.visible = !useGlbCrowd;
+      glbCrowd.root.visible = true;
+      crowdInstancedMesh.visible = false;
+      crowdLegsInst.visible = false;
+      crowdHeadsInst.visible = false;
+      crowdHairInst.visible = false;
+      crowdShadowInst.visible = false;
     }
     const size = tier === 'high' ? 1024 : 512;
     if (enableShadows && sunLight.shadow.mapSize.x !== size) {

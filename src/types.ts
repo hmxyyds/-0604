@@ -1,5 +1,7 @@
 export type QualityTier = 'low' | 'medium' | 'high';
 
+export type CameraMode = 'third' | 'first';
+
 export type TimeOfDay = 'morning' | 'dusk' | 'night';
 
 export type ChapterId = 'chapter-1' | 'chapter-2' | 'chapter-3';
@@ -154,6 +156,8 @@ export interface SaveData {
     haptics: boolean;
     sfxVolume: number;
     ambienceVolume: number;
+    cameraMode: CameraMode;
+    headBob: boolean;
   };
 }
 
@@ -275,6 +279,8 @@ export interface HudSnapshot {
   fpsEstimate: number;
   disguiseActive: boolean;
   muted: boolean;
+  cameraMode: CameraMode;
+  headBob: boolean;
   assetProgress: { loaded: number; total: number };
 }
 
