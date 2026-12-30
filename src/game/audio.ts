@@ -8,11 +8,7 @@ const AUDIO_URLS = {
   woodStep: './audio/wood_step.mp3',
 } as const;
 
-const BGM_PLAYLIST = [
-  './audio/bgm_1.mp3',
-  './audio/bgm_2.mp3',
-  './audio/bgm_3.mp3',
-] as const;
+const BGM_PLAYLIST = ['./audio/bgm_main.mp3'] as const;
 
 type SfxKey = keyof typeof AUDIO_URLS;
 
@@ -31,7 +27,7 @@ export class SoundEngine {
   private buffers = new Map<SfxKey, AudioBuffer>();
   private loadingStarted = false;
 
-  // Streaming HTML5 Audio playlist (saves ~100MB decoded PCM RAM on mobile vs AudioBuffer)
+  // Streaming HTML5 Audio BGM (saves ~100MB decoded PCM RAM on mobile vs AudioBuffer)
   private bgmEl: HTMLAudioElement | null = null;
   private bgmIndex = 0;
   private bgmErrorStreak = 0;
@@ -50,7 +46,7 @@ export class SoundEngine {
   }
 
   private getBgmTargetVolume(): number {
-    return this.muted ? 0 : Math.max(0, Math.min(1, this.ambienceVolume * 0.42));
+    return this.muted ? 0 : Math.max(0, Math.min(1, this.ambienceVolume * 0.48));
   }
 
   private ensureBgmStarted(): void {
@@ -58,8 +54,10 @@ export class SoundEngine {
     if (!this.bgmEl) {
       const el = new Audio(BGM_PLAYLIST[this.bgmIndex]);
       el.preload = 'none';
+      el.loop = BGM_PLAYLIST.length === 1;
       el.volume = this.getBgmTargetVolume();
       el.addEventListener('ended', () => {
+        if (el.loop) return;
         this.bgmErrorStreak = 0;
         this.bgmIndex = (this.bgmIndex + 1) % BGM_PLAYLIST.length;
         if (!this.bgmEl) return;
