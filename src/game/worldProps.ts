@@ -41,37 +41,41 @@ export async function loadBatch2WorldProps(
     });
   });
 
-  // 2. Subway / underpass entrances
+  // 2. Subway / underpass entrances (centered at exact U-wall coords x=+-31, z=33, open north mouth -Z)
   void loadGltfAsset('subway_entrance').then((sample) => {
     if (!sample) return;
     fallback.underpasses.forEach((o) => (o.visible = false));
     SAFE_ZONES.filter((z) => z.kind === 'underpass').forEach(async (zone) => {
       const a = await loadGltfAsset('subway_entrance');
       if (!a) return;
-      a.scene.position.set(zone.x, 0, zone.z);
+      a.scene.position.set(zone.x, 0, 33);
       root.add(a.scene);
     });
   });
 
-  // 3. Poster walls on north red wall
+  // 3. Poster walls flush against north red wall (-36.5) with paper side (+Z after PI rot) facing square
   void loadGltfAsset('poster_wall').then((sample) => {
     if (!sample) return;
     fallback.noticeBoards.forEach((o) => (o.visible = false));
     [-29, 29].forEach(async (bx) => {
       const a = await loadGltfAsset('poster_wall');
       if (!a) return;
-      a.scene.position.set(bx, 0, -35.85);
+      a.scene.position.set(bx, 0, -36.22);
+      a.scene.rotation.y = Math.PI;
+      a.scene.traverse((o) => {
+        if ((o as THREE.Mesh).isMesh) o.castShadow = false;
+      });
       root.add(a.scene);
     });
   });
 
-  // 4. Student camp tents
+  // 4. Student camp tents (axis-aligned ry=0 to match exact tent-a/tent-b AABB colliders)
   void loadGltfAsset('tent').then((sample) => {
     if (!sample) return;
     fallback.tents.forEach((o) => (o.visible = false));
     const specs: Array<[number, number, number]> = [
-      [-21.5, 11.9, 0.25],
-      [-19.1, 16.9, -0.35],
+      [-21.5, 11.9, 0],
+      [-19.1, 16.9, 0],
     ];
     specs.forEach(async ([tx, tz, ry]) => {
       const a = await loadGltfAsset('tent');
@@ -106,6 +110,9 @@ export async function loadBatch2WorldProps(
       if (!existing) return;
       const a = await loadGltfAsset('barricade');
       if (!a) return;
+      a.scene.traverse((o) => {
+        if ((o as THREE.Mesh).isMesh) o.castShadow = false;
+      });
       const w = bar.maxX - bar.minX;
       const d = bar.maxZ - bar.minZ;
       const horizontal = w >= d;
@@ -128,15 +135,17 @@ export async function loadBatch2WorldProps(
     });
   });
 
-  // 7. Real street lamps replacing plain poles
+  // 7. Real street lamps replacing plain poles (disable castShadow on 20 slender poles for mobile FPS)
   void loadGltfAsset('street_lamp').then((sample) => {
     if (!sample) return;
     fallback.lampPoles.forEach((o) => (o.visible = false));
     lampPositions.forEach(async ([x, z], idx) => {
       const a = await loadGltfAsset('street_lamp');
       if (!a) return;
+      a.scene.traverse((o) => {
+        if ((o as THREE.Mesh).isMesh) o.castShadow = false;
+      });
       a.scene.position.set(x, 0, z);
-      // Scale slightly tall for avenue scale
       a.scene.scale.set(1.3, 1.68, 1.3);
       a.scene.rotation.y = z < -20 ? 0 : z < 0 ? Math.PI : x < 0 ? Math.PI / 2 : -Math.PI / 2;
       if (idx >= 12) {
@@ -147,16 +156,22 @@ export async function loadBatch2WorldProps(
     });
   });
 
-  // 8. Square storytelling props: banners & megaphone near monument speech steps & camp
+  // 8. Square storytelling props (small props skip shadow casting to keep mobile FPS smooth!)
   const place = (
     key: 'banner' | 'megaphone' | 'bench' | 'trash_bin' | 'traffic_cone' | 'bus' | 'truck',
     placements: Array<{ x: number; y?: number; z: number; ry?: number; scale?: number }>,
     intoExtra = true,
+    castShadow = false,
   ) => {
     const targetParent = intoExtra ? extraPropsGroup : root;
     placements.forEach(async (p) => {
       const a = await loadGltfAsset(key);
       if (!a) return;
+      if (!castShadow) {
+        a.scene.traverse((o) => {
+          if ((o as THREE.Mesh).isMesh) o.castShadow = false;
+        });
+      }
       a.scene.position.set(p.x, p.y ?? 0, p.z);
       if (p.ry) a.scene.rotation.y = p.ry;
       if (p.scale) a.scene.scale.setScalar(p.scale);
@@ -171,18 +186,19 @@ export async function loadBatch2WorldProps(
   place('megaphone', [
     { x: 0.9, y: 0.36, z: 9.5, ry: -0.25, scale: 1.35 },
   ]);
+  // Always keep collidable benches/trash/vehicles visible (even on low quality!) so colliders never feel invisible
   place('bench', [
     { x: -29, z: 14, ry: Math.PI / 2 },
     { x: -29, z: 22, ry: Math.PI / 2 },
     { x: 29, z: 14, ry: -Math.PI / 2 },
     { x: 29, z: 22, ry: -Math.PI / 2 },
-  ]);
+  ], false, false);
   place('trash_bin', [
     { x: -34, z: -11 },
     { x: 34, z: -11 },
     { x: -24, z: 32 },
     { x: 24, z: 32 },
-  ]);
+  ], false, false);
   place('traffic_cone', [
     { x: -13.2, z: -15.1 },
     { x: -4.8, z: -15.1 },
@@ -192,15 +208,15 @@ export async function loadBatch2WorldProps(
     { x: 3.9, z: -12.3 },
     { x: -27.5, z: 31.0 },
     { x: 27.5, z: 31.0 },
-  ]);
+  ], true, false);
 
-  // 9. Atmospheric parked vehicles on far avenue staging curbs (clear of tank pursuit lanes!)
+  // 9. Atmospheric parked vehicles on far avenue staging curbs (always visible to match colliders)
   place('bus', [
     { x: -58, z: -29.2, ry: Math.PI / 2 },
-  ]);
+  ], false, true);
   place('truck', [
     { x: 58, z: -29.2, ry: -Math.PI / 2 },
-  ]);
+  ], false, true);
 
   return extraPropsGroup;
 }

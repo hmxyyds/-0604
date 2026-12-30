@@ -463,6 +463,20 @@ export class HudController {
             ${save.settings.muted ? '已静音' : '开启中'}
           </button>
         </div>
+        <div class="setting-row">
+          <span>音效音量</span>
+          <input id="sfx-slider" type="range" min="0" max="1" step="0.05" value="${save.settings.sfxVolume}" />
+        </div>
+        <div class="setting-row">
+          <span>环境音量</span>
+          <input id="amb-slider" type="range" min="0" max="1" step="0.05" value="${save.settings.ambienceVolume}" />
+        </div>
+        <div class="setting-row">
+          <span>震动反馈 <small style="opacity:0.6;font-size:10px;">(Android 支持，iOS 暂不支持)</small></span>
+          <button id="pause-haptics-btn" class="btn btn-sm ${save.settings.haptics ? 'btn-active' : ''}">
+            ${save.settings.haptics ? '已开启' : '已关闭'}
+          </button>
+        </div>
 
         <div class="modal-actions">
           <button id="btn-back-title" class="btn">返回选关</button>
@@ -482,11 +496,24 @@ export class HudController {
     backdrop.querySelector<HTMLInputElement>('#sens-slider')?.addEventListener('input', (e) => {
       this.engine.setSensitivity(parseFloat((e.target as HTMLInputElement).value));
     });
+    backdrop.querySelector<HTMLInputElement>('#sfx-slider')?.addEventListener('input', (e) => {
+      this.engine.setSfxVolume(parseFloat((e.target as HTMLInputElement).value));
+    });
+    backdrop.querySelector<HTMLInputElement>('#amb-slider')?.addEventListener('input', (e) => {
+      this.engine.setAmbienceVolume(parseFloat((e.target as HTMLInputElement).value));
+    });
     backdrop.querySelector('#pause-mute-btn')?.addEventListener('click', (e) => {
       const next = !this.engine.getSaveData().settings.muted;
       this.engine.setMuted(next);
       const b = e.currentTarget as HTMLButtonElement;
       b.textContent = next ? '已静音' : '开启中';
+      b.classList.toggle('btn-active', next);
+    });
+    backdrop.querySelector('#pause-haptics-btn')?.addEventListener('click', (e) => {
+      const next = !this.engine.getSaveData().settings.haptics;
+      this.engine.setHaptics(next);
+      const b = e.currentTarget as HTMLButtonElement;
+      b.textContent = next ? '已开启' : '已关闭';
       b.classList.toggle('btn-active', next);
     });
     backdrop.querySelector('#btn-resume')?.addEventListener('click', () => this.engine.setPaused(false));

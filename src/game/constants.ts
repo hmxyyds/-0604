@@ -89,22 +89,88 @@ export const WANTED_CONSTANTS = {
   speechHeatPerSec: 0.19,
 } as const;
 
-/** Static solid colliders in the district (meters, XZ plane) */
+export const TREE_COORDS: Array<[number, number]> = [
+  [-64, -34.2], [-54, -34.2], [-44, -34.2],
+  [44, -34.2], [54, -34.2], [64, -34.2],
+  [-34, 42], [-28, 42], [28, 42], [34, 42],
+];
+
+export const LAMP_POSITIONS: Array<[number, number]> = (() => {
+  const arr: Array<[number, number]> = [];
+  for (let x = -60; x <= 60; x += 20) {
+    arr.push([x, -32.2], [x, -12.2]);
+  }
+  for (const z of [2, 18, 34]) {
+    arr.push([-34.8, z], [34.8, z]);
+  }
+  return arr;
+})();
+
+function makeUnderpassWalls(idPrefix: string, ux: number, uz: number): Aabb2D[] {
+  // Matches subway_entrance.glb: width 3.48 (x +-1.74), depth 5.31 (z +-2.6), open north entrance (-Z)
+  return [
+    { id: `${idPrefix}-l`, minX: ux - 1.78, maxX: ux - 1.32, minZ: uz - 2.6, maxZ: uz + 2.6, height: 2.9, blocksSight: true, kind: 'underpass_wall' },
+    { id: `${idPrefix}-r`, minX: ux + 1.32, maxX: ux + 1.78, minZ: uz - 2.6, maxZ: uz + 2.6, height: 2.9, blocksSight: true, kind: 'underpass_wall' },
+    { id: `${idPrefix}-b`, minX: ux - 1.78, maxX: ux + 1.78, minZ: uz + 2.22, maxZ: uz + 2.68, height: 2.9, blocksSight: true, kind: 'underpass_wall' },
+  ];
+}
+
+/** Static solid colliders in the district (meters, XZ plane) — matched strictly to visual geometry */
 export const STATIC_COLLIDERS: Aabb2D[] = [
   // North Red City Wall (west & east wings + central gatehouse)
   { id: 'wall-west', minX: -76, maxX: -22, minZ: -44, maxZ: -36.5, height: 9, blocksSight: true, kind: 'city_wall' },
   { id: 'wall-east', minX: 22, maxX: 76, minZ: -44, maxZ: -36.5, height: 9, blocksSight: true, kind: 'city_wall' },
   { id: 'gatehouse', minX: -22, maxX: 22, minZ: -46, maxZ: -36.0, height: 15, blocksSight: true, kind: 'gatehouse' },
 
-  // South Memorial Hall facade
-  { id: 'memorial-hall', minX: -24, maxX: 24, minZ: 42.5, maxZ: 54, height: 11, blocksSight: true, kind: 'memorial_hall' },
+  // North gatehouse white marble balustrade railing & Huabiao columns
+  { id: 'gate-railing', minX: -18, maxX: 18, minZ: -33.15, maxZ: -32.65, height: 0.95, blocksSight: false, kind: 'railing' },
+  { id: 'huabiao-west', minX: -14.3, maxX: -12.7, minZ: -33.3, maxZ: -31.7, height: 7.6, blocksSight: true, kind: 'prop' },
+  { id: 'huabiao-east', minX: 12.7, maxX: 14.3, minZ: -33.3, maxZ: -31.7, height: 7.6, blocksSight: true, kind: 'prop' },
 
-  // Central Monument to the People's Heroes (pedestal core; north steps remain walkable)
-  { id: 'monument-core', minX: -4.2, maxX: 4.2, minZ: 12.6, maxZ: 21.0, height: 22, blocksSight: true, kind: 'monument' },
+  // Poster walls flush against north red wall (-36.5 + 0.28 half-depth = -36.22)
+  { id: 'poster-wall-west', minX: -32.2, maxX: -25.8, minZ: -36.5, maxZ: -35.9, height: 2.8, blocksSight: false, kind: 'prop' },
+  { id: 'poster-wall-east', minX: 25.8, maxX: 32.2, minZ: -36.5, maxZ: -35.9, height: 2.8, blocksSight: false, kind: 'prop' },
 
-  // Student camp tents (small visual anchors around (-19, 12))
-  { id: 'tent-a', minX: -23.2, maxX: -19.8, minZ: 10.2, maxZ: 13.6, height: 2.4, blocksSight: false, kind: 'camp_tent' },
-  { id: 'tent-b', minX: -20.8, maxX: -17.4, minZ: 15.2, maxZ: 18.6, height: 2.4, blocksSight: false, kind: 'camp_tent' },
+  // Central flagpole marble base (0, -8.5)
+  { id: 'flagpole-base', minX: -0.9, maxX: 0.9, minZ: -9.4, maxZ: -7.6, height: 18.5, blocksSight: false, kind: 'prop' },
+
+  // South Memorial Hall plinth & colonnade outer bounds (matches 53x14 plinth centered at z=48.2)
+  { id: 'memorial-hall', minX: -26.5, maxX: 26.5, minZ: 41.2, maxZ: 55.2, height: 11, blocksSight: true, kind: 'memorial_hall' },
+
+  // Central Monument upper terrace step2 (11.6x11.6 at z=16.8); lower step1 & north stairs remain walkable via getGroundHeight()
+  { id: 'monument-core', minX: -5.8, maxX: 5.8, minZ: 11.0, maxZ: 22.6, height: 22, blocksSight: true, kind: 'monument' },
+
+  // Student camp tents (matches tent.glb 3.11x5.3 scaled 0.85 = 2.64x4.5m, ry=0)
+  { id: 'tent-a', minX: -22.85, maxX: -20.15, minZ: 9.65, maxZ: 14.15, height: 2.2, blocksSight: false, kind: 'camp_tent' },
+  { id: 'tent-b', minX: -20.45, maxX: -17.75, minZ: 14.65, maxZ: 19.15, height: 2.2, blocksSight: false, kind: 'camp_tent' },
+
+  // Plaza benches (bench.glb 1.81x0.66m rotated +-PI/2 -> 0.66x1.81m)
+  { id: 'bench-nw', minX: -29.36, maxX: -28.64, minZ: 13.08, maxZ: 14.92, height: 0.86, blocksSight: false, kind: 'prop' },
+  { id: 'bench-sw', minX: -29.36, maxX: -28.64, minZ: 21.08, maxZ: 22.92, height: 0.86, blocksSight: false, kind: 'prop' },
+  { id: 'bench-ne', minX: 28.64, maxX: 29.36, minZ: 13.08, maxZ: 14.92, height: 0.86, blocksSight: false, kind: 'prop' },
+  { id: 'bench-se', minX: 28.64, maxX: 29.36, minZ: 21.08, maxZ: 22.92, height: 0.86, blocksSight: false, kind: 'prop' },
+
+  // Trash bins (trash_bin.glb 0.55x0.34m)
+  { id: 'trash-nw', minX: -34.3, maxX: -33.7, minZ: -11.22, maxZ: -10.78, height: 0.78, blocksSight: false, kind: 'prop' },
+  { id: 'trash-ne', minX: 33.7, maxX: 34.3, minZ: -11.22, maxZ: -10.78, height: 0.78, blocksSight: false, kind: 'prop' },
+  { id: 'trash-sw', minX: -24.3, maxX: -23.7, minZ: 31.78, maxZ: 32.22, height: 0.78, blocksSight: false, kind: 'prop' },
+  { id: 'trash-se', minX: 23.7, maxX: 24.3, minZ: 31.78, maxZ: 32.22, height: 0.78, blocksSight: false, kind: 'prop' },
+
+  // Parked staging vehicles on far avenue curb (clear of z=-22 tank lane)
+  { id: 'parked-bus', minX: -63.0, maxX: -53.0, minZ: -30.8, maxZ: -27.6, height: 3.1, blocksSight: true, kind: 'prop' },
+  { id: 'parked-truck', minX: 54.75, maxX: 61.25, minZ: -30.65, maxZ: -27.75, height: 3.03, blocksSight: true, kind: 'prop' },
+
+  // Underpass U-shaped walls (enterable from open north mouth at -Z)
+  ...makeUnderpassWalls('underpass-w', -31, 33),
+  ...makeUnderpassWalls('underpass-e', 31, 33),
+
+  // Street lamp poles & tree trunks
+  ...LAMP_POSITIONS.map(([x, z], i): Aabb2D => ({
+    id: `lamp-${i}`, minX: x - 0.3, maxX: x + 0.3, minZ: z - 0.3, maxZ: z + 0.3, height: 7.5, blocksSight: false, kind: 'prop',
+  })),
+  ...TREE_COORDS.map(([x, z], i): Aabb2D => ({
+    id: `tree-${i}`, minX: x - 0.42, maxX: x + 0.42, minZ: z - 0.42, maxZ: z + 0.42, height: 6.0, blocksSight: false, kind: 'prop',
+  })),
 
   // West Hutong courtyard blocks (corridors are 3.0–3.8m wide, tanks excluded by tank_blocker zones)
   { id: 'wh-1', minX: -70, maxX: -56, minZ: -9, maxZ: 2, height: 6.0, blocksSight: true, kind: 'hutong' },
@@ -139,8 +205,8 @@ export const INITIAL_BARRICADES: Aabb2D[] = [
 ];
 
 export const SAFE_ZONES: SafeZone[] = [
-  { id: 'underpass-west', label: '西侧地下通道', x: -31, z: 33, radius: 4.5, kind: 'underpass' },
-  { id: 'underpass-east', label: '东侧地下通道', x: 31, z: 33, radius: 4.5, kind: 'underpass' },
+  { id: 'underpass-west', label: '西侧地下通道', x: -31, z: 32.0, radius: 3.4, kind: 'underpass' },
+  { id: 'underpass-east', label: '东侧地下通道', x: 31, z: 32.0, radius: 3.4, kind: 'underpass' },
   { id: 'crowd-nw', label: '北侧市民人群', x: -13, z: -4, radius: 4.6, kind: 'crowd' },
   { id: 'crowd-ne', label: '东侧市民人群', x: 14, z: 0, radius: 4.6, kind: 'crowd' },
   { id: 'crowd-sw', label: '西南人群聚集点', x: -10, z: 30, radius: 4.6, kind: 'crowd' },
@@ -271,8 +337,8 @@ export const INTERACTABLES: InteractableDef[] = [
     actionLabel: '低调撤离',
     kind: 'exit_gate',
     x: -31,
-    z: 33,
-    radius: 3.8,
+    z: 32.0,
+    radius: 3.4,
     holdSeconds: 1.2,
     chapterIds: ['chapter-1', 'chapter-2'],
     oneTime: false,
@@ -281,16 +347,16 @@ export const INTERACTABLES: InteractableDef[] = [
 
 export const GUARD_PATROL_ROUTES: Array<Array<{ x: number; z: number }>> = [
   [
-    { x: -26, z: -29 },
-    { x: -8, z: -29 },
-    { x: -8, z: -33.2 },
-    { x: -26, z: -33.2 },
+    { x: -26, z: -27 },
+    { x: -8, z: -27 },
+    { x: -8, z: -30.5 },
+    { x: -26, z: -30.5 },
   ],
   [
-    { x: 26, z: -29 },
-    { x: 8, z: -29 },
-    { x: 8, z: -33.2 },
-    { x: 26, z: -33.2 },
+    { x: 26, z: -27 },
+    { x: 8, z: -27 },
+    { x: 8, z: -30.5 },
+    { x: 26, z: -30.5 },
   ],
   [
     { x: -24, z: -8 },
@@ -305,8 +371,8 @@ export const GUARD_PATROL_ROUTES: Array<Array<{ x: number; z: number }>> = [
     { x: 24, z: 6 },
   ],
   [
-    { x: -16, z: 24 },
-    { x: 18, z: 24 },
+    { x: -16, z: 26 },
+    { x: 18, z: 26 },
     { x: 18, z: 36 },
     { x: -16, z: 36 },
   ],

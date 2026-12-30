@@ -160,3 +160,20 @@ export function circleHitsAabb(
 export function distance2D(x1: number, z1: number, x2: number, z2: number): number {
   return Math.hypot(x2 - x1, z2 - z1);
 }
+
+/**
+ * Returns walkable ground elevation at (x, z) so characters and bicycles
+ * step smoothly onto the Monument lower terrace (step1) and north stairs.
+ */
+export function getGroundHeight(x: number, z: number): number {
+  // North ceremonial staircase ramp from z=9.1 (y=0) to z=11.1 (y=0.72)
+  if (Math.abs(x) <= 3.5 && z >= 9.0 && z <= 11.2) {
+    const t = Math.max(0, Math.min(1, (z - 9.0) / 2.2));
+    return t * 0.72;
+  }
+  // Monument lower marble terrace step1 (matches BoxGeometry(15.2, 0.72, 15.2) at (0, 0.36, 16.8))
+  if (x >= -7.6 && x <= 7.6 && z >= 9.2 && z <= 24.4) {
+    return 0.72;
+  }
+  return 0;
+}

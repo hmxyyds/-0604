@@ -3,9 +3,11 @@ import type { Aabb2D, QualityTier, TimeOfDay } from '../types.ts';
 import {
   INITIAL_BARRICADES,
   INTERACTABLES,
+  LAMP_POSITIONS,
   ROAD_BOUNDS,
   SAFE_ZONES,
   STATIC_COLLIDERS,
+  TREE_COORDS,
 } from './constants.ts';
 import type { ProceduralTextureSet } from './textures.ts';
 import {
@@ -514,7 +516,7 @@ export function buildWorld(
       const cx = (box.minX + box.maxX) / 2;
       const cz = (box.minZ + box.maxZ) / 2;
       tentGroup.position.set(cx, 0, cz);
-      tentGroup.rotation.y = box.id === 'tent-a' ? 0.12 : -0.18;
+      tentGroup.rotation.y = 0;
 
       const canvasMat = new THREE.MeshStandardMaterial({
         color: box.id === 'tent-a' ? 0x365b78 : 0xaa8941,
@@ -573,7 +575,7 @@ export function buildWorld(
   for (const zone of SAFE_ZONES) {
     if (zone.kind === 'underpass') {
       const portal = new THREE.Group();
-      portal.position.set(zone.x, 0, zone.z);
+      portal.position.set(zone.x, 0, 33);
       const hoodMat = new THREE.MeshStandardMaterial({ color: 0x454440, roughness: 0.84 });
       const back = new THREE.Mesh(new THREE.BoxGeometry(5.6, 2.8, 0.6), hoodMat);
       back.position.set(0, 1.4, 2.4);
@@ -671,13 +673,7 @@ export function buildWorld(
     depthWrite: false,
     opacity: 0.0,
   });
-  const lampPositions: Array<[number, number]> = [];
-  for (let x = -60; x <= 60; x += 20) {
-    lampPositions.push([x, -32.2], [x, -12.2]);
-  }
-  for (const z of [2, 18, 34]) {
-    lampPositions.push([-34.8, z], [34.8, z]);
-  }
+  const lampPositions = LAMP_POSITIONS;
   const lampPoleInst = new THREE.InstancedMesh(
     new THREE.CylinderGeometry(0.11, 0.17, 7.6, 8),
     poleMat,
@@ -719,11 +715,7 @@ export function buildWorld(
   }
 
   // Layered pines near wall corners & memorial hall (richer 2-tier foliage!)
-  const treeCoords: Array<[number, number]> = [
-    [-64, -34.2], [-54, -34.2], [-44, -34.2],
-    [44, -34.2], [54, -34.2], [64, -34.2],
-    [-34, 42], [-28, 42], [28, 42], [34, 42],
-  ];
+  const treeCoords = TREE_COORDS;
   const trunkInst = new THREE.InstancedMesh(
     new THREE.CylinderGeometry(0.24, 0.36, 3.2, 8),
     new THREE.MeshStandardMaterial({ color: 0x4b3b2c, roughness: 0.94 }),
@@ -904,9 +896,17 @@ export function buildWorld(
     extraPropsGroup.visible = currentTier !== 'low';
   });
 
+  let crowdSkip = false;
+  let crowdAccumDt = 0;
   const updateCrowdSway = (time: number, dt = 0.016) => {
     if (glbCrowd && glbCrowd.root.visible) {
-      for (const m of glbCrowd.mixers) m.update(dt);
+      crowdAccumDt += dt;
+      crowdSkip = !crowdSkip;
+      if (!crowdSkip) {
+        const step = crowdAccumDt;
+        crowdAccumDt = 0;
+        for (const m of glbCrowd.mixers) m.update(step);
+      }
     } else {
       crowdBaseTransforms.forEach((c, i) => {
         dummy.position.set(c.x, 0, c.z);

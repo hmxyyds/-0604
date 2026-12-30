@@ -41,6 +41,7 @@ import {
   upgradeHumanWithGlb,
   upgradeTankWithGlb,
 } from './glbRigs.ts';
+import { HapticsEngine } from './haptics.ts';
 import { InputManager } from './input.ts';
 import {
   type ApcRig,
@@ -54,6 +55,7 @@ import {
 import {
   distance2D,
   findNearestVaultableBarricade,
+  getGroundHeight,
   hasLineOfSight,
   isInHutong,
   resolveCircleCollisions,
@@ -155,6 +157,7 @@ export class GameEngine {
   private textures: ProceduralTextureSet;
   private world: WorldHandles;
   private sound: SoundEngine;
+  private haptics: HapticsEngine;
   private input: InputManager;
   private saveData: SaveData;
   private onHudUpdate: (snapshot: HudSnapshot, save: SaveData) => void;
@@ -170,6 +173,7 @@ export class GameEngine {
   private playerZ = 16;
   private playerYaw = Math.PI;
   private playerSpeed = 0;
+  private bikeLean = 0;
   private hp: number = PLAYER_CONSTANTS.maxHp;
   private stamina: number = PLAYER_CONSTANTS.maxStamina;
   private carryingSupply = false;
@@ -257,7 +261,12 @@ export class GameEngine {
     this.world = buildWorld(this.scene, this.textures, this.renderer);
     this.scene.add(this.entityLayer);
 
-    this.sound = new SoundEngine(this.saveData.settings.muted);
+    this.sound = new SoundEngine(
+      this.saveData.settings.muted,
+      this.saveData.settings.sfxVolume,
+      this.saveData.settings.ambienceVolume,
+    );
+    this.haptics = new HapticsEngine(this.saveData.settings.haptics);
     this.input = new InputManager(canvas, () => this.sound.unlock());
     this.input.setSensitivity(this.saveData.settings.sensitivity);
     this.input.setActive(false);
@@ -344,7 +353,7 @@ export class GameEngine {
   }
 
   public applyQuality(tier: QualityTier): void {
-    const pixelRatioCap = tier === 'high' ? 2.0 : tier === 'medium' ? 1.45 : 1.0;
+    const pixelRatioCap = tier === 'high' ? 1.5 : tier === 'medium' ? 1.25 : 1.0;
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, pixelRatioCap));
     this.renderer.shadowMap.enabled = tier !== 'low';
     this.world.applyQuality(tier);
@@ -366,10 +375,33 @@ export class GameEngine {
     saveGame(this.saveData);
   }
 
+  public setSfxVolume(volume: number): void {
+    this.sound.unlock();
+    this.saveData = updateSettings(this.saveData, { sfxVolume: volume });
+    this.sound.setVolumes(this.saveData.settings.sfxVolume, this.saveData.settings.ambienceVolume);
+    saveGame(this.saveData);
+  }
+
+  public setAmbienceVolume(volume: number): void {
+    this.sound.unlock();
+    this.saveData = updateSettings(this.saveData, { ambienceVolume: volume });
+    this.sound.setVolumes(this.saveData.settings.sfxVolume, this.saveData.settings.ambienceVolume);
+    saveGame(this.saveData);
+  }
+
+  public setHaptics(enabled: boolean): void {
+    this.saveData = updateSettings(this.saveData, { haptics: enabled });
+    this.haptics.setEnabled(enabled);
+    if (enabled) this.haptics.light();
+    saveGame(this.saveData);
+  }
+
   public resetSaveData(): SaveData {
     this.saveData = clearSave();
     this.input.setSensitivity(this.saveData.settings.sensitivity);
     this.sound.setMuted(this.saveData.settings.muted);
+    this.sound.setVolumes(this.saveData.settings.sfxVolume, this.saveData.settings.ambienceVolume);
+    this.haptics.setEnabled(this.saveData.settings.haptics);
     this.applyQuality(this.saveData.settings.quality);
     this.pushHud(true);
     return this.saveData;
@@ -754,7 +786,10 @@ export class GameEngine {
           bike.rig.basketSupply.visible = false;
         }
         this.mountedBikeId = null;
+        this.bikeLean = 0;
+        this.playerRig.group.rotation.z = 0;
         this.playerRig.carryPack.visible = this.carryingSupply;
+        this.haptics.light();
         this.showBanner('已下车（蹲下可混入人群隐蔽）', 1.8);
       } else {
         const nearbyBike = this.findNearestParkedBike(BIKE_CONSTANTS.mountRadius);
@@ -767,6 +802,7 @@ export class GameEngine {
           this.playerRig.carryPack.visible = false;
           nearbyBike.rig.basketSupply.visible = this.carryingSupply;
           this.sound.playBikeBell();
+          this.haptics.bikeBell();
           this.showBanner('已骑上自行车！高速躲避追击，按 E 随时下车', 2.4);
         }
       }
@@ -782,7 +818,11 @@ export class GameEngine {
       const t = 1 - this.vaultTimer / PLAYER_CONSTANTS.vaultDuration;
       this.playerX = THREE.MathUtils.lerp(this.vaultStartX, this.vaultEndX, t);
       this.playerZ = THREE.MathUtils.lerp(this.vaultStartZ, this.vaultEndZ, t);
-      this.playerRig.group.position.set(this.playerX, Math.sin(t * Math.PI) * 1.15, this.playerZ);
+      this.playerRig.group.position.set(
+        this.playerX,
+        getGroundHeight(this.playerX, this.playerZ) + Math.sin(t * Math.PI) * 1.15,
+        this.playerZ,
+      );
       this.playerSpeed = 7.5;
     } else {
       if (!ridingBike && inp.vaultPressed && this.stamina >= 12) {
@@ -812,7 +852,8 @@ export class GameEngine {
           this.vaultEndZ = target.z;
           this.vaultTimer = PLAYER_CONSTANTS.vaultDuration;
           this.stamina = Math.max(0, this.stamina - 12);
-          this.sound.playFootstep(true, false);
+          this.sound.playVault();
+          this.haptics.light();
         }
       }
 
@@ -863,6 +904,7 @@ export class GameEngine {
         maxSpd *= ridingBike ? BIKE_CONSTANTS.tearGasMultiplier : PLAYER_CONSTANTS.tearGasMultiplier;
       }
 
+      let turnDelta = 0;
       if (wishMag > 0.05) {
         wishX /= wishMag;
         wishZ /= wishMag;
@@ -880,29 +922,43 @@ export class GameEngine {
         let diff = targetYaw - this.playerYaw;
         while (diff > Math.PI) diff -= Math.PI * 2;
         while (diff < -Math.PI) diff += Math.PI * 2;
-        this.playerYaw += diff * Math.min(1, dt * (ridingBike ? 8.5 : 11));
+        turnDelta = diff * Math.min(1, dt * (ridingBike ? 8.5 : 11));
+        this.playerYaw += turnDelta;
         this.playerSpeed = maxSpd * Math.min(1, wishMag);
-        if (!ridingBike) this.sound.playFootstep(sprinting, effectiveCrouch);
+        if (ridingBike) this.sound.playBikeTick(this.playerSpeed);
+        else this.sound.playFootstep(sprinting, effectiveCrouch);
       } else {
-        this.playerSpeed *= ridingBike ? 0.88 : 0.72;
+        this.playerSpeed *= ridingBike ? 0.9 : 0.72;
+        if (ridingBike && this.playerSpeed > 1.4) this.sound.playBikeTick(this.playerSpeed * 0.75);
       }
 
+      const groundY = getGroundHeight(this.playerX, this.playerZ);
       if (activeBike) {
         activeBike.x = this.playerX;
         activeBike.z = this.playerZ;
         activeBike.yaw = this.playerYaw;
         activeBike.wheelAngle -= (this.playerSpeed * dt) / BIKE_CONSTANTS.wheelRadius;
-        activeBike.rig.group.position.set(activeBike.x, 0, activeBike.z);
+        const targetLean = THREE.MathUtils.clamp(
+          (turnDelta / Math.max(dt, 0.008)) * 0.032 * Math.min(1, this.playerSpeed / 8),
+          -0.24,
+          0.24,
+        );
+        this.bikeLean += (targetLean - this.bikeLean) * Math.min(1, dt * 8.5);
+        activeBike.rig.group.position.set(activeBike.x, groundY, activeBike.z);
         activeBike.rig.group.rotation.y = activeBike.yaw;
+        activeBike.rig.group.rotation.z = this.bikeLean;
         activeBike.rig.basketSupply.visible = this.carryingSupply;
         for (const w of activeBike.rig.fallbackWheels) {
           w.rotation.x = activeBike.wheelAngle;
         }
-        this.playerRig.group.position.set(this.playerX, 0, this.playerZ);
+        this.playerRig.group.position.set(this.playerX, groundY, this.playerZ);
         this.playerRig.group.rotation.y = this.playerYaw;
+        this.playerRig.group.rotation.z = this.bikeLean;
       } else {
-        this.playerRig.group.position.set(this.playerX, 0, this.playerZ);
+        this.bikeLean *= 0.8;
+        this.playerRig.group.position.set(this.playerX, groundY, this.playerZ);
         this.playerRig.group.rotation.y = this.playerYaw;
+        this.playerRig.group.rotation.z = 0;
       }
     }
 
@@ -915,7 +971,6 @@ export class GameEngine {
         ridingBike,
         this.activeHoldId !== null,
         this.vaultTimer > 0,
-        activeBike ? activeBike.wheelAngle : 0,
       );
     } else {
       animateHuman(this.playerRig, ridingBike ? this.playerSpeed * 0.65 : this.playerSpeed, effectiveCrouch, this.simTime);
@@ -967,6 +1022,17 @@ export class GameEngine {
     // Animate interactable beacons & debris & gas
     this.updateAmbientEffects(dt);
 
+    // Modulate crowd murmur & tear-gas hiss ambience
+    let closestCrowd = 999;
+    for (const z of SAFE_ZONES) {
+      if (z.kind === 'crowd') {
+        const d = distance2D(this.playerX, this.playerZ, z.x, z.z);
+        if (d < closestCrowd) closestCrowd = d;
+      }
+    }
+    const crowdIntensity = Math.max(0, 1 - closestCrowd / 28);
+    this.sound.updateAmbience(crowdIntensity, this.gasIntensity);
+
     // Tank engine audio scaled to closest tank
     let nearestTankDist: number | null = null;
     for (const tk of this.tanks) {
@@ -978,6 +1044,7 @@ export class GameEngine {
 
   private handleWantedEscalation(level: WantedLevel): void {
     this.sound.playWantedUp(level);
+    this.haptics.wantedUp(level);
     const labels: Record<WantedLevel, string> = {
       0: '恢复平静',
       1: '通缉 1 级 · 巡逻兵已注意到你',
@@ -1005,6 +1072,7 @@ export class GameEngine {
       this.blackoutActive = true;
       this.world.applyTimeOfDay(this.chapter.timeOfDay, true);
       this.sound.playBlackout();
+      this.haptics.blackout();
       if (this.tanks.length < 3) {
         this.spawnTank(ROAD_BOUNDS.eastEntryX, ROAD_BOUNDS.centerZ - 4, 2);
       }
@@ -1069,12 +1137,14 @@ export class GameEngine {
       this.postersDone++;
       this.momentum += 45;
       this.sound.playChime(true);
+      this.haptics.light();
       this.showBanner(`已完成大字报张贴 (${this.postersDone}/2) · 声势 +45`, 2.6);
       this.wanted = applyWantedDelta(this.wanted, 0.72);
     } else if (def.kind === 'speech') {
       this.momentum += 24;
       st.cooldown = 3.0;
       this.sound.playChime(true);
+      this.haptics.light();
       this.showBanner('台阶演讲完成 · 声势大幅提升，留意巡逻！', 2.8);
     } else if (def.kind === 'supply_pickup') {
       this.carryingSupply = true;
@@ -1086,6 +1156,7 @@ export class GameEngine {
         this.playerRig.carryPack.visible = true;
       }
       this.sound.playChime(true);
+      this.haptics.light();
       this.showBanner(
         bike ? '物资已装上自行车后座！沿箭头送回西南角营地' : '已背上水与食物，护送至西南角学生营地（骑自行车更快）',
         3.0,
@@ -1099,6 +1170,7 @@ export class GameEngine {
       this.momentum += 55;
       this.hp = Math.min(PLAYER_CONSTANTS.maxHp, this.hp + 15);
       this.sound.playChime(true);
+      this.haptics.light();
       this.showBanner(`物资已送达 (${this.suppliesDelivered}/2) · 声势 +55`, 2.8);
     } else if (def.kind === 'jacket_swap') {
       this.disguiseTimer = PLAYER_CONSTANTS.disguiseDurationSeconds;
@@ -1108,6 +1180,7 @@ export class GameEngine {
       this.hp = Math.min(PLAYER_CONSTANTS.maxHp, this.hp + 25);
       st.cooldown = PLAYER_CONSTANTS.jacketCooldownSeconds;
       this.sound.playChime(true);
+      this.haptics.light();
       this.showBanner('已换上市民外套 · 通缉 -1 级，生命 +25', 2.8);
     } else if (def.kind === 'burn_barricade') {
       this.barricadeBurned = true;
@@ -1115,7 +1188,8 @@ export class GameEngine {
       const flame = this.world.burnBarricadeVisual('bar-5');
       this.flameObjects.push(flame);
       this.wanted = applyWantedDelta(this.wanted, WANTED_CONSTANTS.burnBarricadeHeatDelta);
-      this.sound.playImpact(true);
+      this.sound.playImpact(true, true);
+      this.haptics.heavyImpact();
       this.shakeIntensity = 0.7;
       this.showBanner('激进行为：路障已点燃！通缉骤升 +2 级', 3.2);
       if (this.tanks.length < 1) {
@@ -1202,7 +1276,7 @@ export class GameEngine {
         g.z = next.z;
         g.yaw = Math.atan2(-mx, -mz);
       }
-      g.rig.group.position.set(g.x, 0, g.z);
+      g.rig.group.position.set(g.x, getGroundHeight(g.x, g.z), g.z);
       g.rig.group.rotation.y = g.yaw;
       const gSpeed = mlen > 0.25 ? spd : 0;
       if (g.gltfCtrl) {
@@ -1336,7 +1410,8 @@ export class GameEngine {
           const mesh = this.world.barricadeMeshes.get(bar.id);
           if (mesh) mesh.visible = false;
           this.spawnDebris(bcx, bcz);
-          this.sound.playImpact(true);
+          this.sound.playImpact(true, true);
+          this.haptics.heavyImpact();
           this.shakeIntensity = Math.max(this.shakeIntensity, 0.35);
         }
       }
@@ -1378,7 +1453,8 @@ export class GameEngine {
         if (tk.activeWarning.elapsed >= tk.activeWarning.duration) {
           const hitDist = distance2D(this.playerX, this.playerZ, tk.activeWarning.x, tk.activeWarning.z);
           this.spawnDebris(tk.activeWarning.x, tk.activeWarning.z);
-          this.sound.playImpact(true);
+          this.sound.playImpact(true, false);
+          this.haptics.heavyImpact();
           this.shakeIntensity = Math.max(this.shakeIntensity, 0.58);
           if (!inUnderpass && hitDist <= tk.activeWarning.radius) {
             this.applyPlayerDamage(ENEMY_CONSTANTS.tankBlastDamage, true);
@@ -1439,6 +1515,7 @@ export class GameEngine {
     if (withShake) {
       this.shakeIntensity = Math.min(1, this.shakeIntensity + 0.45);
       this.sound.playImpact(false);
+      this.haptics.hit();
     }
     if (this.hp <= 0 && this.mode === 'playing') {
       this.finishChapter('arrested', false);
@@ -1504,7 +1581,7 @@ export class GameEngine {
 
   private updateFollowCamera(_dt: number): void {
     const focusX = this.playerX;
-    const focusY = 1.65;
+    const focusY = 1.65 + getGroundHeight(this.playerX, this.playerZ);
     const focusZ = this.playerZ;
 
     let dist = this.camDistance;

@@ -42,6 +42,10 @@ export interface GltfHumanController {
   bones: HumanBoneRefs;
   restPose: Map<THREE.Bone, { pos: THREE.Vector3; quat: THREE.Quaternion }>;
   wasRiding: boolean;
+  rideBlend: number;
+  crankAngle: number;
+  crankVel: number;
+  bikeTime: number;
 }
 
 export interface GltfTankController {
@@ -208,10 +212,19 @@ export async function upgradeHumanWithGlb(
   asset.scene.rotation.y = Math.PI;
   pivot.add(asset.scene);
 
-  // Attach real baton.glb to right hand bone if baton officer
+  // Attach real baton.glb to right hand bone if baton officer.
+  // NOTE: Quaternius CharacterArmature bones carry ~96x worldScale; divide by bone worldScale
+  // so the 0.60m baton stays hand-sized instead of stretching into a giant 57m black pillar!
   if (role === 'baton') {
     const batonAsset = await loadGltfAsset('baton_prop');
     if (batonAsset) {
+      batonAsset.scene.traverse((obj) => {
+        if ((obj as THREE.Mesh).isMesh) {
+          obj.castShadow = false;
+          obj.receiveShadow = false;
+        }
+      });
+      asset.scene.updateMatrixWorld(true);
       let handBone: THREE.Object3D | null = null;
       asset.scene.traverse((obj) => {
         if (!handBone && /hand[._ ]?r|righthand|wrist[._ ]?r/i.test(obj.name)) {
@@ -219,9 +232,18 @@ export async function upgradeHumanWithGlb(
         }
       });
       if (handBone) {
+        const ws = new THREE.Vector3();
+        (handBone as THREE.Object3D).getWorldScale(ws);
+        const holder = new THREE.Group();
+        holder.scale.set(
+          ws.x > 1e-4 ? 1 / ws.x : 1,
+          ws.y > 1e-4 ? 1 / ws.y : 1,
+          ws.z > 1e-4 ? 1 / ws.z : 1,
+        );
         batonAsset.scene.position.set(0, 0.04, 0.02);
         batonAsset.scene.rotation.set(Math.PI / 2, 0, 0);
-        (handBone as THREE.Object3D).add(batonAsset.scene);
+        holder.add(batonAsset.scene);
+        (handBone as THREE.Object3D).add(holder);
       } else {
         batonAsset.scene.position.set(-0.32, 0.95, 0.2);
         batonAsset.scene.rotation.x = Math.PI / 3;
@@ -295,6 +317,10 @@ export async function upgradeHumanWithGlb(
     bones,
     restPose,
     wasRiding: false,
+    rideBlend: 0,
+    crankAngle: 0.45,
+    crankVel: 0,
+    bikeTime: 0,
   };
 }
 
@@ -378,10 +404,54 @@ function solveTwoBoneChain(
   return _vC.clone().applyMatrix4(_pivotMat);
 }
 
-function applyBikeRidingPose(ctrl: GltfHumanController, wheelAngle: number, speed: number): void {
+// Extra scratch objects for zero-GC cycling animation
+const _bikeBodyTarget = new THREE.Vector3();
+const _worldX = new THREE.Vector3();
+const _worldY = new THREE.Vector3();
+const _gripL = new THREE.Vector3();
+const _gripR = new THREE.Vector3();
+const _poleArmL = new THREE.Vector3(-0.85, -0.5, 0.4);
+const _poleArmR = new THREE.Vector3(0.85, -0.5, 0.4);
+const _poleLegL = new THREE.Vector3(-0.18, 0.22, -1);
+const _poleLegR = new THREE.Vector3(0.18, 0.22, -1);
+const _footTargetL = new THREE.Vector3();
+const _footTargetR = new THREE.Vector3();
+const _footFwdL = new THREE.Vector3();
+const _footFwdR = new THREE.Vector3();
+const _footOutL = new THREE.Vector3();
+const _footOutR = new THREE.Vector3();
+const _savedPos = new Map<THREE.Bone, THREE.Vector3>();
+const _savedQuat = new Map<THREE.Bone, THREE.Quaternion>();
+
+function applyBikeRidingPose(ctrl: GltfHumanController, dt: number, speed: number): void {
   const { bones, restPose, root } = ctrl;
   if (!bones.body || !bones.upperLegL || !bones.lowerLegL || !bones.upperLegR || !bones.lowerLegR) {
     return;
+  }
+
+  // Smoothly ramp mount blend (0 -> 1 over ~0.18s) instead of snapping from standing to seated
+  const prevBlend = ctrl.rideBlend;
+  if (prevBlend < 1) {
+    ctrl.rideBlend = Math.min(1, prevBlend + dt * 5.8);
+    // Capture current animated bone state once per frame when blending in
+    _savedPos.clear();
+    _savedQuat.clear();
+    restPose.forEach((_, bone) => {
+      _savedPos.set(bone, bone.position.clone());
+      _savedQuat.set(bone, bone.quaternion.clone());
+    });
+  }
+
+  // Smooth crank inertia so legs coast naturally to a rest instead of snapping rigid when stopping
+  ctrl.bikeTime += dt;
+  const targetCrankVel = speed > 0.35 ? Math.max(2.2, speed * 0.72) : 0;
+  ctrl.crankVel += (targetCrankVel - ctrl.crankVel) * Math.min(1, dt * (speed > 0.35 ? 6.5 : 3.2));
+  if (ctrl.crankVel > 0.04) {
+    ctrl.crankAngle += ctrl.crankVel * dt;
+  } else {
+    // Settle gently toward a comfortable pedal-ready stance when stopped
+    const restAngle = Math.round(ctrl.crankAngle / (Math.PI * 2)) * (Math.PI * 2) + 0.52;
+    ctrl.crankAngle += (restAngle - ctrl.crankAngle) * Math.min(1, dt * 3.5);
   }
 
   // Restore clean neutral base before solving IK so rotations never accumulate drift
@@ -390,20 +460,21 @@ function applyBikeRidingPose(ctrl: GltfHumanController, wheelAngle: number, spee
     bone.quaternion.copy(entry.quat);
   });
 
-  // Ensure pivot sits cleanly at bicycle origin (saddle ~ [0, 1.03, +0.27], grips ~ [+-0.28, 1.11, -0.39])
   root.position.set(0, 0, 0);
   root.scale.set(1, 1, 1);
   root.rotation.set(0, 0, 0);
   root.updateMatrixWorld(true);
 
-  const pedaling = speed > 0.35;
-  const pedalPhase = -wheelAngle * 1.18;
-  const sway = pedaling ? Math.sin(pedalPhase) * Math.min(0.055, speed * 0.005) : 0;
+  const effort = THREE.MathUtils.clamp(speed / 12.5, 0, 1);
+  const pedalPhase = ctrl.crankAngle;
+  const swayAmp = 0.015 + effort * 0.055;
+  const sway = Math.sin(pedalPhase) * swayAmp * Math.min(1, ctrl.crankVel / 2.2);
+  const bob = Math.abs(Math.sin(pedalPhase)) * (0.008 + effort * 0.018) * Math.min(1, ctrl.crankVel / 2.2);
+  const breath = Math.sin(ctrl.bikeTime * 2.8) * 0.018;
 
-  // Seat Body directly on bicycle.glb saddle with subtle weight shift when pedaling
-  const bodyWorldTarget = new THREE.Vector3(sway * 0.16, 0.96, 0.25).applyMatrix4(root.matrixWorld);
-  bones.body.position.copy(bones.body.parent!.worldToLocal(bodyWorldTarget));
-  // Zero Idle_Neutral sideways twist so shoulders align symmetrically across the handlebars
+  // Seat Body directly on bicycle.glb saddle with subtle hip rock & breathing
+  _bikeBodyTarget.set(sway * 0.14, 0.955 + bob - effort * 0.02, 0.25 - effort * 0.025).applyMatrix4(root.matrixWorld);
+  bones.body.position.copy(bones.body.parent!.worldToLocal(_bikeBodyTarget));
   bones.body.quaternion.identity();
   bones.hips?.quaternion.identity();
   bones.abdomen?.quaternion.identity();
@@ -425,77 +496,70 @@ function applyBikeRidingPose(ctrl: GltfHumanController, wheelAngle: number, spee
   };
 
   root.getWorldQuaternion(_pivotQuat);
-  const worldX = _xAxis.clone().applyQuaternion(_pivotQuat);
-  const worldY = _upY.clone().applyQuaternion(_pivotQuat);
+  _worldX.copy(_xAxis).applyQuaternion(_pivotQuat);
+  _worldY.copy(_upY).applyQuaternion(_pivotQuat);
 
-  // Forward-leaning cycling posture in spine (negative around +X pitches +Y forward toward -Z)
-  rotateBoneWorld(bones.hips, worldX, -0.14);
-  rotateBoneWorld(bones.abdomen, worldX, -0.26);
-  if (sway !== 0) rotateBoneWorld(bones.abdomen, worldY, -sway * 0.5);
-  rotateBoneWorld(bones.torso, worldX, -0.28);
-  rotateBoneWorld(bones.chest, worldX, -0.26);
-  if (sway !== 0) rotateBoneWorld(bones.chest, worldY, sway * 0.6);
-  // Lift neck/head back up so student looks straight ahead down the street
-  rotateBoneWorld(bones.neck, worldX, 0.36);
-  rotateBoneWorld(bones.head, worldX, 0.42);
+  // Speed-sensitive aero tuck (higher speed leans lower over handlebars)
+  const aero = effort * 0.09;
+  rotateBoneWorld(bones.hips, _worldX, -0.14 - aero * 0.3);
+  rotateBoneWorld(bones.abdomen, _worldX, -0.25 - aero * 0.4 + breath * 0.5);
+  if (Math.abs(sway) > 1e-4) rotateBoneWorld(bones.abdomen, _worldY, -sway * 0.6);
+  rotateBoneWorld(bones.torso, _worldX, -0.28 - aero * 0.45 + breath);
+  rotateBoneWorld(bones.chest, _worldX, -0.25 - aero * 0.35 + breath * 0.6);
+  if (Math.abs(sway) > 1e-4) rotateBoneWorld(bones.chest, _worldY, sway * 0.8);
+  // Keep head smoothly stabilized looking straight ahead down the road
+  rotateBoneWorld(bones.neck, _worldX, 0.36 + aero * 0.55 - breath * 0.5);
+  rotateBoneWorld(bones.head, _worldX, 0.42 + aero * 0.65 - breath * 0.5);
 
   // Solve arms reaching directly to left (-X) and right (+X) bicycle handlebar grips
-  const gripL = new THREE.Vector3(-0.27, 1.11, -0.37);
-  const gripR = new THREE.Vector3(0.27, 1.11, -0.37);
+  _gripL.set(-0.27, 1.11 + sway * 0.04, -0.37);
+  _gripR.set(0.27, 1.11 - sway * 0.04, -0.37);
   if (bones.upperArmL && bones.lowerArmL) {
-    solveTwoBoneChain(root, bones.upperArmL, bones.lowerArmL, gripL, new THREE.Vector3(-0.85, -0.5, 0.4), 0.174, 0.225);
+    solveTwoBoneChain(root, bones.upperArmL, bones.lowerArmL, _gripL, _poleArmL, 0.174, 0.225);
   }
   if (bones.upperArmR && bones.lowerArmR) {
-    solveTwoBoneChain(root, bones.upperArmR, bones.lowerArmR, gripR, new THREE.Vector3(0.85, -0.5, 0.4), 0.174, 0.225);
+    solveTwoBoneChain(root, bones.upperArmR, bones.lowerArmR, _gripR, _poleArmR, 0.174, 0.225);
   }
 
   // Solve legs pedaling in opposite 180° circular orbits around crank [0, 0.31, 0.02]
   const crankY = 0.31;
   const crankZ = 0.02;
   const crankR = 0.145;
-  const angleL = pedaling ? pedalPhase : 0.45;
-  const angleR = angleL + Math.PI;
+  const angleL = pedalPhase;
+  const angleR = pedalPhase + Math.PI;
 
-  const footTargetL = new THREE.Vector3(
-    -0.145,
-    crankY + Math.sin(angleL) * crankR,
-    crankZ + Math.cos(angleL) * crankR,
-  );
-  const footTargetR = new THREE.Vector3(
-    0.145,
-    crankY + Math.sin(angleR) * crankR,
-    crankZ + Math.cos(angleR) * crankR,
-  );
-  // Slight knee flare outward so knees clear the bicycle top tube cleanly
-  const footWorldL = solveTwoBoneChain(
-    root,
-    bones.upperLegL,
-    bones.lowerLegL,
-    footTargetL,
-    new THREE.Vector3(-0.18, 0.22, -1),
-    0.415,
-    0.49,
-  );
-  const footWorldR = solveTwoBoneChain(
-    root,
-    bones.upperLegR,
-    bones.lowerLegR,
-    footTargetR,
-    new THREE.Vector3(0.18, 0.22, -1),
-    0.415,
-    0.49,
-  );
+  _footTargetL.set(-0.145, crankY + Math.sin(angleL) * crankR, crankZ + Math.cos(angleL) * crankR);
+  _footTargetR.set(0.145, crankY + Math.sin(angleR) * crankR, crankZ + Math.cos(angleR) * crankR);
 
-  // Place detached IK foot bones directly on the pedals and level them forward (-Z)
+  const footWorldL = solveTwoBoneChain(root, bones.upperLegL, bones.lowerLegL, _footTargetL, _poleLegL, 0.415, 0.49);
+  const footWorldR = solveTwoBoneChain(root, bones.upperLegR, bones.lowerLegR, _footTargetR, _poleLegR, 0.415, 0.49);
+  _footOutL.copy(footWorldL);
+  _footOutR.copy(footWorldR);
+
+  // Realistic ankle pitch: slight toe-down push on downstroke, heel-drop near bottom dead center
   root.getWorldQuaternion(_pivotQuat);
-  const footFwdWorld = new THREE.Vector3(0, -0.06, -1).applyQuaternion(_pivotQuat);
+  const anklePitchL = -0.06 - Math.cos(angleL) * 0.22;
+  const anklePitchR = -0.06 - Math.cos(angleR) * 0.22;
   if (bones.footL) {
-    bones.footL.position.copy(bones.footL.parent!.worldToLocal(footWorldL));
-    aimBonePivotDir(bones.footL, footFwdWorld);
+    bones.footL.position.copy(bones.footL.parent!.worldToLocal(_footOutL));
+    _footFwdL.set(0, anklePitchL, -1).applyQuaternion(_pivotQuat);
+    aimBonePivotDir(bones.footL, _footFwdL);
   }
   if (bones.footR) {
-    bones.footR.position.copy(bones.footR.parent!.worldToLocal(footWorldR));
-    aimBonePivotDir(bones.footR, footFwdWorld);
+    bones.footR.position.copy(bones.footR.parent!.worldToLocal(_footOutR));
+    _footFwdR.set(0, anklePitchR, -1).applyQuaternion(_pivotQuat);
+    aimBonePivotDir(bones.footR, _footFwdR);
+  }
+
+  // Smooth ease-in slerp during mount transition
+  if (ctrl.rideBlend < 1) {
+    const ease = 1 - Math.pow(1 - ctrl.rideBlend, 3);
+    restPose.forEach((_, bone) => {
+      const sp = _savedPos.get(bone);
+      const sq = _savedQuat.get(bone);
+      if (sp) bone.position.lerpVectors(sp, bone.position, ease);
+      if (sq) bone.quaternion.slerpQuaternions(sq, bone.quaternion, ease);
+    });
   }
 }
 
@@ -507,17 +571,21 @@ export function stepGltfHuman(
   ridingBike: boolean,
   interacting: boolean,
   vaulting: boolean,
-  bikeWheelAngle = 0,
 ): void {
   if (ridingBike) {
-    ctrl.wasRiding = true;
-    applyBikeRidingPose(ctrl, bikeWheelAngle, speed);
+    if (!ctrl.wasRiding) {
+      ctrl.rideBlend = 0;
+      ctrl.wasRiding = true;
+    }
+    applyBikeRidingPose(ctrl, dt, speed);
     return;
   }
 
   // Restore rest bone positions once when dismounting the bicycle
   if (ctrl.wasRiding) {
     ctrl.wasRiding = false;
+    ctrl.rideBlend = 0;
+    ctrl.crankVel = 0;
     ctrl.restPose.forEach((entry, bone) => {
       bone.position.copy(entry.pos);
       bone.quaternion.copy(entry.quat);

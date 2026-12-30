@@ -114,8 +114,8 @@ export async function loadGlbCrowdClusters(
 
   const group = new THREE.Group();
   const mixers: THREE.AnimationMixer[] = [];
-  // Keep 24 diverse animated citizens across the 4 plaza clusters
-  const chosen = transforms.filter((_, i) => i % 3 !== 2);
+  // Keep 12 lively animated citizens across the 4 plaza clusters (cuts mobile skinning & draw calls in half!)
+  const chosen = transforms.filter((_, i) => i % 3 === 0);
 
   for (let i = 0; i < chosen.length; i++) {
     const tr = chosen[i];
@@ -123,13 +123,19 @@ export async function loadGlbCrowdClusters(
     const asset = await loadGltfAsset(key);
     if (!asset) continue;
 
+    asset.scene.traverse((o) => {
+      if ((o as THREE.Mesh).isMesh) {
+        o.castShadow = false;
+        o.receiveShadow = false;
+      }
+    });
     asset.scene.position.set(tr.x, 0, tr.z);
     asset.scene.rotation.y = tr.rotY;
     asset.scene.scale.setScalar(tr.scaleY);
 
     if (asset.animations.length > 0) {
       const mixer = new THREE.AnimationMixer(asset.scene);
-      const preferClap = i % 5 === 0;
+      const preferClap = i % 4 === 0;
       const clip =
         asset.animations.find((c) => (preferClap ? /clapping/i : /idle|standing/i).test(c.name)) ??
         asset.animations[0];

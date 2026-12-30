@@ -3,6 +3,7 @@ import { CHAPTERS } from '../src/game/chapters.ts';
 import { BIKE_CONSTANTS, INITIAL_BARRICADES, STATIC_COLLIDERS } from '../src/game/constants.ts';
 import {
   findNearestVaultableBarricade,
+  getGroundHeight,
   hasLineOfSight,
   isInHutong,
   resolveCircleCollisions,
@@ -60,6 +61,64 @@ describe('physics and tank exclusion', () => {
         });
         expect(Math.hypot(resolved.x - pt.x, resolved.z - pt.z)).toBeLessThan(0.05);
       }
+      const sp = resolveCircleCollisions(ch.playerSpawn.x, ch.playerSpawn.z, 0.45, all, {
+        isTank: false,
+        allowVaultBypass: false,
+      });
+      expect(Math.hypot(sp.x - ch.playerSpawn.x, sp.z - ch.playerSpawn.z)).toBeLessThan(0.05);
     }
+  });
+
+  it('blocks railing, benches, and underpass side/back walls while allowing north underpass entry', () => {
+    // North gate marble balustrade at z=-32.9
+    const railPush = resolveCircleCollisions(0, -32.9, 0.45, STATIC_COLLIDERS, {
+      isTank: false,
+      allowVaultBypass: false,
+    });
+    expect(Math.abs(railPush.z - -32.9)).toBeGreaterThan(0.35);
+
+    // West bench at (-29, 14)
+    const benchPush = resolveCircleCollisions(-29, 14, 0.45, STATIC_COLLIDERS, {
+      isTank: false,
+      allowVaultBypass: false,
+    });
+    expect(Math.hypot(benchPush.x - -29, benchPush.z - 14)).toBeGreaterThan(0.45);
+
+    // Underpass U-wall: open from north mouth (-31, 31.2), blocked from side (-32.5, 33) and back (-31, 35.4)
+    const enterNorth = resolveCircleCollisions(-31, 31.2, 0.45, STATIC_COLLIDERS, {
+      isTank: false,
+      allowVaultBypass: false,
+    });
+    expect(Math.hypot(enterNorth.x - -31, enterNorth.z - 31.2)).toBeLessThan(0.05);
+
+    const sideHit = resolveCircleCollisions(-32.55, 33, 0.45, STATIC_COLLIDERS, {
+      isTank: false,
+      allowVaultBypass: false,
+    });
+    expect(Math.abs(sideHit.x - -32.55)).toBeGreaterThan(0.1);
+
+    const backHitIn = resolveCircleCollisions(-31, 35.4, 0.45, STATIC_COLLIDERS, {
+      isTank: false,
+      allowVaultBypass: false,
+    });
+    expect(backHitIn.z).toBeLessThanOrEqual(34.8);
+
+    const backHitOut = resolveCircleCollisions(-31, 35.9, 0.45, STATIC_COLLIDERS, {
+      isTank: false,
+      allowVaultBypass: false,
+    });
+    expect(backHitOut.z).toBeGreaterThanOrEqual(36.1);
+  });
+
+  it('computes smooth ground elevation for Monument steps and blocks step2 core', () => {
+    expect(getGroundHeight(0, 5)).toBe(0);
+    expect(getGroundHeight(0, 10.1)).toBeGreaterThan(0.3);
+    expect(getGroundHeight(0, 10.1)).toBeLessThan(0.45);
+    expect(getGroundHeight(6.5, 16.0)).toBe(0.72);
+    const corePush = resolveCircleCollisions(0, 11.5, 0.45, STATIC_COLLIDERS, {
+      isTank: false,
+      allowVaultBypass: false,
+    });
+    expect(corePush.z).toBeLessThanOrEqual(10.6);
   });
 });

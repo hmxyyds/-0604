@@ -37,6 +37,9 @@ export interface Aabb2D {
     | 'hutong'
     | 'barricade'
     | 'camp_tent'
+    | 'railing'
+    | 'underpass_wall'
+    | 'prop'
     | 'tank_blocker'
     | 'boundary';
 }
@@ -80,6 +83,9 @@ export interface SaveData {
     quality: QualityTier;
     sensitivity: number;
     muted: boolean;
+    haptics: boolean;
+    sfxVolume: number;
+    ambienceVolume: number;
   };
 }
 

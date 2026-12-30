@@ -60,6 +60,9 @@ export function createDefaultSave(defaultQuality: QualityTier = 'medium'): SaveD
       quality: defaultQuality,
       sensitivity: 1.0,
       muted: false,
+      haptics: true,
+      sfxVolume: 0.85,
+      ambienceVolume: 0.65,
     },
   };
 }
@@ -67,6 +70,11 @@ export function createDefaultSave(defaultQuality: QualityTier = 'medium'): SaveD
 function clampSensitivity(value: unknown): number {
   const num = typeof value === 'number' && Number.isFinite(value) ? value : 1.0;
   return Math.max(0.4, Math.min(2.5, num));
+}
+
+function clampVolume(value: unknown, fallback: number): number {
+  const num = typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+  return Math.max(0, Math.min(1, num));
 }
 
 function sanitizeProgress(raw: unknown): ChapterProgress {
@@ -148,6 +156,9 @@ export function loadSave(
         quality,
         sensitivity: clampSensitivity(rawSettings.sensitivity),
         muted: Boolean(rawSettings.muted),
+        haptics: rawSettings.haptics !== undefined ? Boolean(rawSettings.haptics) : true,
+        sfxVolume: clampVolume(rawSettings.sfxVolume, 0.85),
+        ambienceVolume: clampVolume(rawSettings.ambienceVolume, 0.65),
       },
     };
   } catch {
@@ -193,6 +204,15 @@ export function updateSettings(
           ? clampSensitivity(patch.sensitivity)
           : data.settings.sensitivity,
       muted: patch.muted !== undefined ? Boolean(patch.muted) : data.settings.muted,
+      haptics: patch.haptics !== undefined ? Boolean(patch.haptics) : data.settings.haptics,
+      sfxVolume:
+        patch.sfxVolume !== undefined
+          ? clampVolume(patch.sfxVolume, data.settings.sfxVolume)
+          : data.settings.sfxVolume,
+      ambienceVolume:
+        patch.ambienceVolume !== undefined
+          ? clampVolume(patch.ambienceVolume, data.settings.ambienceVolume)
+          : data.settings.ambienceVolume,
     },
   };
 }
