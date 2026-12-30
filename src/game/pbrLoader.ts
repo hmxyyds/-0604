@@ -66,10 +66,11 @@ export function upgradeMaterialsWithWebp(
 
 export interface SkyboxPair {
   dawn: THREE.Texture | null;
+  dusk: THREE.Texture | null;
   night: THREE.Texture | null;
 }
 
-/** Loads Poly Haven CC0 equirectangular dawn/night skyboxes for sky dome & PMREM metallic reflections */
+/** Loads Poly Haven CC0 equirectangular dawn/dusk/night skyboxes for sky dome & PMREM metallic reflections */
 export async function loadEquirectSkyboxes(): Promise<SkyboxPair> {
   const loadSky = (url: string) =>
     new Promise<THREE.Texture | null>((resolve) => {
@@ -86,11 +87,12 @@ export async function loadEquirectSkyboxes(): Promise<SkyboxPair> {
       );
     });
 
-  const [dawn, night] = await Promise.all([
+  const [dawn, dusk, night] = await Promise.all([
     loadSky('./textures/sky_dawn.webp'),
+    loadSky('./textures/sky_dusk.webp'),
     loadSky('./textures/sky_night.webp'),
   ]);
-  return { dawn, night };
+  return { dawn, dusk, night };
 }
 
 export interface CrowdGlbCluster {

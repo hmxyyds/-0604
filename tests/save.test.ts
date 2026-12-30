@@ -4,9 +4,10 @@ import {
   loadSave,
   recordChapterOutcome,
   saveGame,
+  updateOpenWorld,
   updateSettings,
 } from '../src/game/save.ts';
-import { SAVE_STORAGE_KEY } from '../src/game/constants.ts';
+import { SAVE_STORAGE_KEY, SAVE_VERSION } from '../src/game/constants.ts';
 
 function makeMemoryStorage() {
   const store = new Map<string, string>();
@@ -71,5 +72,47 @@ describe('save system', () => {
     expect(updated.settings.quality).toBe('low');
     expect(updated.settings.sensitivity).toBeLessThanOrEqual(2.5);
     expect(updated.settings.muted).toBe(true);
+  });
+
+  it('migrates legacy v1 saves seamlessly to v2 preserving classic progress and initializing open world', () => {
+    const storage = makeMemoryStorage();
+    storage.setItem(
+      SAVE_STORAGE_KEY,
+      JSON.stringify({
+        version: 1,
+        unlockedChapters: ['chapter-1', 'chapter-2'],
+        lastChapterId: 'chapter-2',
+        progress: {
+          'chapter-1': { completed: true, bestMomentum: 140, bestSurvivalSeconds: 22, bestTimeSeconds: 55 },
+          'chapter-2': { completed: false, bestMomentum: 60, bestSurvivalSeconds: 0, bestTimeSeconds: null },
+          'chapter-3': { completed: false, bestMomentum: 0, bestSurvivalSeconds: 0, bestTimeSeconds: null },
+        },
+        unlockedEndings: ['peaceful_exit'],
+        settings: { quality: 'high', sensitivity: 1.4, muted: false, haptics: false, sfxVolume: 0.7, ambienceVolume: 0.5 },
+      }),
+    );
+
+    const migrated = loadSave(storage, 'low');
+    expect(migrated.version).toBe(SAVE_VERSION);
+    expect(migrated.unlockedChapters).toEqual(['chapter-1', 'chapter-2']);
+    expect(migrated.progress['chapter-1'].bestMomentum).toBe(140);
+    expect(migrated.settings.quality).toBe('high');
+    expect(migrated.settings.haptics).toBe(false);
+    expect(migrated.openWorld.completedMissions).toEqual([]);
+    expect(migrated.openWorld.discoveredDistricts).toEqual(['square']);
+    expect(migrated.openWorld.activeTimeOfDay).toBe('morning');
+
+    const progressed = updateOpenWorld(migrated, {
+      completedMissions: ['m1-posters'],
+      discoveredDistricts: ['square', 'hutong_west'],
+      activeTimeOfDay: 'dusk',
+      openWorldMomentum: 85,
+    });
+    saveGame(progressed, storage);
+    const reloaded = loadSave(storage, 'low');
+    expect(reloaded.openWorld.completedMissions).toEqual(['m1-posters']);
+    expect(reloaded.openWorld.discoveredDistricts).toContain('hutong_west');
+    expect(reloaded.openWorld.activeTimeOfDay).toBe('dusk');
+    expect(reloaded.openWorld.openWorldMomentum).toBe(85);
   });
 });

@@ -1,9 +1,12 @@
 import type {
   ChapterId,
   ChapterProgress,
+  DistrictId,
   EndingType,
+  OpenWorldSave,
   QualityTier,
   SaveData,
+  TimeOfDay,
 } from '../types.ts';
 import { getNextChapterId } from './chapters.ts';
 import { SAVE_STORAGE_KEY, SAVE_VERSION } from './constants.ts';
@@ -17,6 +20,75 @@ export interface StorageLike {
 const VALID_CHAPTERS: ChapterId[] = ['chapter-1', 'chapter-2', 'chapter-3'];
 const VALID_ENDINGS: EndingType[] = ['peaceful_exit', 'held_out', 'arrested'];
 const VALID_QUALITIES: QualityTier[] = ['low', 'medium', 'high'];
+const VALID_TIMES: TimeOfDay[] = ['morning', 'dusk', 'night'];
+const VALID_DISTRICTS: DistrictId[] = [
+  'square',
+  'hutong_west',
+  'hospital_east',
+  'print_south',
+  'stations',
+];
+
+export function defaultOpenWorldSave(): OpenWorldSave {
+  return {
+    completedMissions: [],
+    sideQuestsDone: 0,
+    discoveredDistricts: ['square'],
+    activeTimeOfDay: 'morning',
+    safehousePos: { x: -107, z: 56 },
+    openWorldMomentum: 0,
+    bestWantedEvaded: 0,
+  };
+}
+
+function sanitizeOpenWorld(raw: unknown): OpenWorldSave {
+  const def = defaultOpenWorldSave();
+  if (!raw || typeof raw !== 'object') return def;
+  const obj = raw as Record<string, unknown>;
+  const completedMissions = Array.isArray(obj.completedMissions)
+    ? Array.from(new Set(obj.completedMissions.filter((id): id is string => typeof id === 'string')))
+    : [];
+  const discoveredDistricts = Array.isArray(obj.discoveredDistricts)
+    ? Array.from(
+        new Set(
+          obj.discoveredDistricts.filter((d): d is DistrictId =>
+            VALID_DISTRICTS.includes(d as DistrictId),
+          ),
+        ),
+      )
+    : ['square' as DistrictId];
+  if (!discoveredDistricts.includes('square')) discoveredDistricts.unshift('square');
+  const activeTimeOfDay = VALID_TIMES.includes(obj.activeTimeOfDay as TimeOfDay)
+    ? (obj.activeTimeOfDay as TimeOfDay)
+    : 'morning';
+  const rawPos = obj.safehousePos as Record<string, unknown> | undefined;
+  const sx =
+    rawPos && typeof rawPos.x === 'number' && Number.isFinite(rawPos.x)
+      ? Math.max(-145, Math.min(145, rawPos.x))
+      : def.safehousePos.x;
+  const sz =
+    rawPos && typeof rawPos.z === 'number' && Number.isFinite(rawPos.z)
+      ? Math.max(-40, Math.min(148, rawPos.z))
+      : def.safehousePos.z;
+  return {
+    completedMissions,
+    sideQuestsDone:
+      typeof obj.sideQuestsDone === 'number' && Number.isFinite(obj.sideQuestsDone)
+        ? Math.max(0, Math.floor(obj.sideQuestsDone))
+        : 0,
+    discoveredDistricts,
+    activeTimeOfDay,
+    safehousePos: { x: sx, z: sz },
+    openWorldMomentum:
+      typeof obj.openWorldMomentum === 'number' && Number.isFinite(obj.openWorldMomentum)
+        ? Math.max(0, Math.round(obj.openWorldMomentum))
+        : 0,
+    bestWantedEvaded:
+      typeof obj.bestWantedEvaded === 'number' && Number.isFinite(obj.bestWantedEvaded)
+        ? Math.max(0, Math.floor(obj.bestWantedEvaded))
+        : 0,
+  };
+}
 
 export function detectDefaultQuality(): QualityTier {
   if (typeof window === 'undefined' || typeof navigator === 'undefined') {
@@ -56,6 +128,7 @@ export function createDefaultSave(defaultQuality: QualityTier = 'medium'): SaveD
       'chapter-3': emptyProgress(),
     },
     unlockedEndings: [],
+    openWorld: defaultOpenWorldSave(),
     settings: {
       quality: defaultQuality,
       sensitivity: 1.0,
@@ -146,12 +219,16 @@ export function loadSave(
       ? (rawSettings.quality as QualityTier)
       : fallbackQuality;
 
+    // Seamless v1 -> v2 migration: parsed.openWorld is missing on v1 saves and safely defaults
+    const openWorld = sanitizeOpenWorld(parsed.openWorld);
+
     return {
       version: SAVE_VERSION,
       unlockedChapters: uniqueUnlocked,
       lastChapterId,
       progress,
       unlockedEndings,
+      openWorld,
       settings: {
         quality,
         sensitivity: clampSensitivity(rawSettings.sensitivity),
@@ -270,6 +347,19 @@ export function recordChapterOutcome(
       },
     },
     isNewBest: improvedMomentum || improvedSurvival || improvedTime,
+  };
+}
+
+export function updateOpenWorld(
+  data: SaveData,
+  patch: Partial<OpenWorldSave>,
+): SaveData {
+  return {
+    ...data,
+    openWorld: sanitizeOpenWorld({
+      ...data.openWorld,
+      ...patch,
+    }),
   };
 }
 

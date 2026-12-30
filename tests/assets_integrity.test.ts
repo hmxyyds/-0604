@@ -251,3 +251,83 @@ describe('map collider, waypoint, and camera guardrails', () => {
     expect(barObj?.progressText).toBe('已被碾毁');
   });
 });
+
+import {
+  OPEN_WORLD_BICYCLE_SPAWNS,
+  OPEN_WORLD_COLLIDERS,
+  OPEN_WORLD_GUARD_ROUTES,
+  OPEN_WORLD_SAFEHOUSES,
+  OPEN_WORLD_VAN_SPAWNS,
+  getDistrictAt,
+} from '../src/game/districts.ts';
+import { OPEN_WORLD_MISSIONS } from '../src/game/missions.ts';
+
+function isInsideOpenWorldSolid(x: number, z: number, pad = 0): boolean {
+  return OPEN_WORLD_COLLIDERS.some(
+    (b) =>
+      !b.tankOnly &&
+      x >= b.minX - pad &&
+      x <= b.maxX + pad &&
+      z >= b.minZ - pad &&
+      z <= b.maxZ + pad,
+  );
+}
+
+describe('open world districts, vehicles, and missions integrity', () => {
+  it('keeps safehouses, clinics, vehicle spawns, guard routes, and mission beacons clear of solid colliders', () => {
+    for (const sh of OPEN_WORLD_SAFEHOUSES) {
+      expect(
+        isInsideOpenWorldSolid(sh.x, sh.z, 0.3),
+        `safehouse/clinic ${sh.id} (${sh.x}, ${sh.z}) clips collider`,
+      ).toBe(false);
+    }
+    OPEN_WORLD_BICYCLE_SPAWNS.forEach((pt, idx) => {
+      expect(
+        isInsideOpenWorldSolid(pt.x, pt.z, 0.35),
+        `ow bike ${idx} (${pt.x}, ${pt.z}) clips collider`,
+      ).toBe(false);
+    });
+    OPEN_WORLD_VAN_SPAWNS.forEach((pt, idx) => {
+      expect(
+        isInsideOpenWorldSolid(pt.x, pt.z, 0.6),
+        `ow van ${idx} (${pt.x}, ${pt.z}) clips collider`,
+      ).toBe(false);
+    });
+    OPEN_WORLD_GUARD_ROUTES.forEach((route, rIdx) => {
+      route.forEach((pt, pIdx) => {
+        expect(
+          isInsideOpenWorldSolid(pt.x, pt.z, 0.35),
+          `ow patrol ${rIdx}.${pIdx} (${pt.x}, ${pt.z}) clips collider`,
+        ).toBe(false);
+      });
+    });
+    for (const m of OPEN_WORLD_MISSIONS) {
+      for (const step of m.steps) {
+        if (step.kind === 'poster') continue;
+        expect(
+          isInsideOpenWorldSolid(step.x, step.z, 0.2),
+          `mission ${m.id} step "${step.label}" (${step.x}, ${step.z}) clips collider`,
+        ).toBe(false);
+      }
+    }
+  });
+
+  it('classifies coordinates accurately into all 5 open-world districts', () => {
+    expect(getDistrictAt(0, 0).id).toBe('square');
+    expect(getDistrictAt(-107, 56).id).toBe('hutong_west');
+    expect(getDistrictAt(108, 30).id).toBe('hospital_east');
+    expect(getDistrictAt(0, 88).id).toBe('print_south');
+    expect(getDistrictAt(-108, -24).id).toBe('stations');
+  });
+
+  it('blocks tanks from entering outer west, east, and south open-world districts', () => {
+    const west = resolveCircleCollisions(-82, 40, 2.35, OPEN_WORLD_COLLIDERS, { isTank: true, allowVaultBypass: false });
+    expect(west.x).toBeGreaterThanOrEqual(-74 + 2.35 - 0.05);
+
+    const east = resolveCircleCollisions(82, 40, 2.35, OPEN_WORLD_COLLIDERS, { isTank: true, allowVaultBypass: false });
+    expect(east.x).toBeLessThanOrEqual(74 - 2.35 + 0.05);
+
+    const south = resolveCircleCollisions(0, 62, 2.35, OPEN_WORLD_COLLIDERS, { isTank: true, allowVaultBypass: false });
+    expect(south.z).toBeLessThanOrEqual(54 - 2.35 + 0.05);
+  });
+});

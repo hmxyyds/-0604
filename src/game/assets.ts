@@ -22,7 +22,10 @@ export type ModelAssetKey =
   | 'traffic_cone'
   | 'huabiao'
   | 'subway_entrance'
-  | 'poster_wall';
+  | 'poster_wall'
+  | 'ambulance'
+  | 'van'
+  | 'sedan';
 
 export interface LoadedGltfAsset {
   scene: THREE.Object3D;
@@ -52,6 +55,9 @@ export const MODEL_URLS: Record<ModelAssetKey, string> = {
   huabiao: './models/huabiao.glb',
   subway_entrance: './models/subway_entrance.glb',
   poster_wall: './models/poster_wall.glb',
+  ambulance: './models/ambulance.glb',
+  van: './models/van.glb',
+  sedan: './models/sedan.glb',
 };
 
 const SKINNED_KEYS = new Set<ModelAssetKey>([

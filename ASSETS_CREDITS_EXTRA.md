@@ -59,3 +59,13 @@ CC BY 3.0 署名文案（bus、megaphone，保留在仓库 credits 中即可）�
 ## 许可证总体情况
 
 除 bus.glb、megaphone.glb 为 CC BY 3.0 需保留署名外，其余全部 CC0（Quaternius / Isa Lousberg / iPoly3D / scaranto / ambientCG / Poly Haven / 自生成），均可商用并公开托管于 GitHub Pages。
+
+## 第三批（M2 开放世界拓展 · 全部 CC0）
+
+| 文件 | 来源与作者 | 许可证 | 备注 |
+| --- | --- | --- | --- |
+| `public/textures/sky_dusk.webp` | Poly Haven `qwantani_dusk_1_puresky`（https://polyhaven.com/a/qwantani_dusk_1_puresky ） | CC0 1.0 | Tonemapped JPG 缩放为 2048×1024 WebP（14.8 KB） |
+| `public/models/ambulance.glb` | Quaternius Public Transport Pack（via `codepawl/quaternius-glb` `publictransport__Ambulance.glb`） | CC0 1.0 | meshopt 压缩，24 KB，东街医院急救站静置/街景 |
+| `public/models/van.glb` | Kenney Car Kit（https://kenney.nl/assets/car-kit ，via `codepawl/kenney-glb` `car-kit__van.glb`） | CC0 1.0 | meshopt 压缩，21 KB，可驾驶货运厢车（载货不减速、减伤更高） |
+| `public/models/sedan.glb` | Quaternius Cars Pack（via `codepawl/quaternius-glb` `cars__NormalCar1.glb`） | CC0 1.0 | meshopt 压缩，51 KB，开放世界街区民用轿车布景 |
+

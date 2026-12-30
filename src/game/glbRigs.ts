@@ -163,6 +163,68 @@ export async function upgradeBicycleWithGlb(rig: BicycleRig): Promise<void> {
   rig.visualRoot.add(asset.scene, lamp, wireBasket, rig.basketSupply);
 }
 
+export interface VanRig {
+  group: THREE.Group;
+  visualRoot: THREE.Group;
+  wheels: THREE.Object3D[];
+}
+
+export function createVanRig(shadowTex?: THREE.CanvasTexture): VanRig {
+  const group = new THREE.Group();
+  const visualRoot = new THREE.Group();
+  group.add(visualRoot);
+
+  if (shadowTex) {
+    const sh = new THREE.Mesh(
+      new THREE.PlaneGeometry(2.5, 4.8),
+      new THREE.MeshBasicMaterial({ map: shadowTex, transparent: true, depthWrite: false, opacity: 0.65 }),
+    );
+    sh.rotation.x = -Math.PI / 2;
+    sh.position.y = 0.032;
+    group.add(sh);
+  }
+
+  const body = new THREE.Mesh(
+    new THREE.BoxGeometry(1.75, 1.85, 3.85),
+    new THREE.MeshStandardMaterial({ color: 0xd9d6cc, roughness: 0.62, metalness: 0.18 }),
+  );
+  body.position.set(0, 1.28, 0);
+  body.castShadow = true;
+  body.receiveShadow = true;
+  visualRoot.add(body);
+
+  const wheels: THREE.Object3D[] = [];
+  const wMat = new THREE.MeshStandardMaterial({ color: 0x222222, roughness: 0.9 });
+  for (const [wx, wz] of [[-0.82, -1.18], [0.82, -1.18], [-0.82, 1.18], [0.82, 1.18]]) {
+    const w = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.4, 0.25, 10), wMat);
+    w.rotation.z = Math.PI / 2;
+    w.position.set(wx, 0.4, wz);
+    visualRoot.add(w);
+    wheels.push(w);
+  }
+  return { group, visualRoot, wheels };
+}
+
+export async function upgradeVanWithGlb(rig: VanRig): Promise<THREE.Object3D[]> {
+  const asset = await loadGltfAsset('van');
+  if (!asset) return rig.wheels;
+  // Kenney Car Kit faces +Z; flip to game forward -Z and scale to ~3.9m realistic urban van
+  asset.scene.rotation.y = Math.PI;
+  asset.scene.scale.setScalar(1.42);
+  const wheels: THREE.Object3D[] = [];
+  asset.scene.traverse((obj) => {
+    if (/wheel/i.test(obj.name)) wheels.push(obj);
+    if ((obj as THREE.Mesh).isMesh) {
+      obj.castShadow = true;
+      obj.receiveShadow = true;
+    }
+  });
+  rig.visualRoot.clear();
+  rig.visualRoot.add(asset.scene);
+  rig.wheels = wheels;
+  return wheels;
+}
+
 function pickAction(
   mixer: THREE.AnimationMixer,
   clips: THREE.AnimationClip[],

@@ -2,13 +2,18 @@ import * as THREE from 'three';
 import type {
   ChapterDef,
   ChapterId,
+  DistrictId,
   EndingType,
+  GameEntryMode,
   GameMode,
   HudPrompt,
   HudSnapshot,
   MinimapEntity,
+  MissionDef,
   QualityTier,
   SaveData,
+  TimeOfDay,
+  VehicleKind,
   WantedLevel,
   WorldInteractableState,
 } from '../types.ts';
@@ -28,24 +33,40 @@ import {
   SAFE_ZONES,
   STATIC_COLLIDERS,
   TANK_PATROL_WAYPOINTS,
+  VAN_CONSTANTS,
   WANTED_CONSTANTS,
 } from './constants.ts';
+import {
+  OPEN_WORLD_BICYCLE_SPAWNS,
+  OPEN_WORLD_COLLIDERS,
+  OPEN_WORLD_GUARD_ROUTES,
+  OPEN_WORLD_HUTONG_REGIONS,
+  OPEN_WORLD_ROAD,
+  OPEN_WORLD_SAFEHOUSES,
+  OPEN_WORLD_VAN_SPAWNS,
+  getDistrictAt,
+  getDistrictById,
+} from './districts.ts';
 import { disposeProceduralTree } from './disposal.ts';
 import {
   type BicycleRig,
   type GltfApcController,
   type GltfHumanController,
   type GltfTankController,
+  type VanRig,
   createBicycleRig,
+  createVanRig,
   stepGltfHuman,
   upgradeApcWithGlb,
   upgradeBicycleWithGlb,
   upgradeHumanWithGlb,
   upgradeTankWithGlb,
+  upgradeVanWithGlb,
 } from './glbRigs.ts';
 import { buildChapterObjectives, computeChapterGuidance } from './guidance.ts';
 import { HapticsEngine } from './haptics.ts';
 import { InputManager } from './input.ts';
+import { MAIN_MISSION_IDS, OPEN_WORLD_MISSIONS } from './missions.ts';
 import {
   type ApcRig,
   type ArticulatedHuman,
@@ -68,6 +89,7 @@ import {
   loadSave,
   recordChapterOutcome,
   saveGame,
+  updateOpenWorld,
   updateSettings,
 } from './save.ts';
 import { type ProceduralTextureSet, createProceduralTextures } from './textures.ts';
@@ -137,6 +159,15 @@ interface BicycleAgent {
   wheelAngle: number;
 }
 
+interface VanAgent {
+  id: string;
+  rig: VanRig;
+  x: number;
+  z: number;
+  yaw: number;
+  wheelAngle: number;
+}
+
 interface GasCloud {
   x: number;
   z: number;
@@ -166,8 +197,16 @@ export class GameEngine {
   private onHudUpdate: (snapshot: HudSnapshot, save: SaveData) => void;
 
   private mode: GameMode = 'title';
+  private entryMode: GameEntryMode = 'classic';
   private chapter: ChapterDef = CHAPTER_MAP['chapter-1'];
   private wanted: WantedState = createWantedState(0, 0);
+
+  // Open-world state
+  private currentDistrictId: DistrictId = 'square';
+  private activeMissionId: string | null = null;
+  private activeMissionStepIdx = 0;
+  private openWorldTimeOfDay: TimeOfDay = 'morning';
+  private owBeaconGroup = new THREE.Group();
 
   // Player state
   private playerRig: ArticulatedHuman;
@@ -181,6 +220,7 @@ export class GameEngine {
   private stamina: number = PLAYER_CONSTANTS.maxStamina;
   private carryingSupply = false;
   private mountedBikeId: string | null = null;
+  private mountedVehicleKind: VehicleKind | null = null;
   private prevInteractHeld = false;
   private disguiseTimer = 0;
   private hitFlash = 0;
@@ -226,6 +266,7 @@ export class GameEngine {
   private apcs: ApcAgent[] = [];
   private tanks: TankAgent[] = [];
   private bicycles: BicycleAgent[] = [];
+  private vans: VanAgent[] = [];
   private gasClouds: GasCloud[] = [];
   private debrisBursts: DebrisBurst[] = [];
   private entityLayer = new THREE.Group();
@@ -260,11 +301,12 @@ export class GameEngine {
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.2, 240);
+    this.camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.2, 320);
 
     this.textures = createProceduralTextures();
     this.world = buildWorld(this.scene, this.textures, this.renderer);
     this.scene.add(this.entityLayer);
+    this.scene.add(this.owBeaconGroup);
 
     this.sound = new SoundEngine(
       this.saveData.settings.muted,
@@ -330,12 +372,39 @@ export class GameEngine {
     this.sound.unlock();
     const def = CHAPTER_MAP[chapterId];
     if (!def) return;
+    this.entryMode = 'classic';
+    this.activeMissionId = null;
+    this.activeMissionStepIdx = 0;
+    this.world.setOpenWorldMode(false);
     this.chapter = def;
     this.saveData = { ...this.saveData, lastChapterId: chapterId };
     saveGame(this.saveData);
     this.loadChapterScene(def, 'playing');
     this.showBanner(`${def.title} — ${def.subtitle}`, 3.8);
     this.pushHud(true);
+  }
+
+  public startOpenWorld(): void {
+    this.sound.unlock();
+    this.entryMode = 'open_world';
+    this.openWorldTimeOfDay = this.saveData.openWorld.activeTimeOfDay;
+    this.world.setOpenWorldMode(true);
+    this.loadOpenWorldScene();
+    this.showBanner('开放世界 · 自由漫游（靠近光柱接取任务 / 安全屋休整存档）', 4.0);
+    this.pushHud(true);
+  }
+
+  public cycleOpenWorldTimeOfDay(): TimeOfDay {
+    const order: TimeOfDay[] = ['morning', 'dusk', 'night'];
+    const next = order[(order.indexOf(this.openWorldTimeOfDay) + 1) % order.length];
+    this.openWorldTimeOfDay = next;
+    this.saveData = updateOpenWorld(this.saveData, { activeTimeOfDay: next });
+    saveGame(this.saveData);
+    this.world.applyTimeOfDay(next, this.blackoutActive);
+    const label = next === 'morning' ? '清晨' : next === 'dusk' ? '黄昏' : '深夜';
+    this.showBanner(`已切换时段：${label}`, 2.0);
+    this.pushHud(true);
+    return next;
   }
 
   public setPaused(paused: boolean): void {
@@ -350,6 +419,11 @@ export class GameEngine {
 
   public returnToTitle(): void {
     this.mode = 'title';
+    this.entryMode = 'classic';
+    this.activeMissionId = null;
+    this.world.setOpenWorldMode(false);
+    this.owBeaconGroup.clear();
+    this.playerRig.group.visible = true;
     this.input.setActive(false);
     this.sound.updateTankRumble(null, false);
     this.endingState = null;
@@ -436,13 +510,21 @@ export class GameEngine {
         tk.activeWarning = null;
       }
     }
+    while (this.owBeaconGroup.children.length > 0) {
+      const ch = this.owBeaconGroup.children[0];
+      disposeProceduralTree(ch);
+      this.owBeaconGroup.remove(ch);
+    }
     this.guards = [];
     this.apcs = [];
     this.tanks = [];
     this.bicycles = [];
+    this.vans = [];
     this.gasClouds = [];
     this.debrisBursts = [];
     this.mountedBikeId = null;
+    this.mountedVehicleKind = null;
+    this.playerRig.group.visible = true;
     while (this.entityLayer.children.length > 0) {
       this.entityLayer.remove(this.entityLayer.children[0]);
     }
@@ -451,6 +533,213 @@ export class GameEngine {
       this.world.root.remove(f);
     }
     this.flameObjects = [];
+  }
+
+  private getActiveMission(): MissionDef | null {
+    if (!this.activeMissionId) return null;
+    return OPEN_WORLD_MISSIONS.find((m) => m.id === this.activeMissionId) ?? null;
+  }
+
+  private getNextMainMission(): MissionDef | null {
+    const done = new Set(this.saveData.openWorld.completedMissions);
+    return OPEN_WORLD_MISSIONS.find((m) => m.category === 'main' && !done.has(m.id)) ?? null;
+  }
+
+  private rebuildOpenWorldBeacons(): void {
+    while (this.owBeaconGroup.children.length > 0) {
+      const ch = this.owBeaconGroup.children[0];
+      disposeProceduralTree(ch);
+      this.owBeaconGroup.remove(ch);
+    }
+    if (this.entryMode !== 'open_world') return;
+
+    const addBeacon = (x: number, z: number, color: number) => {
+      const grp = new THREE.Group();
+      grp.position.set(x, 0.08, z);
+      const ring = new THREE.Mesh(
+        new THREE.RingGeometry(1.1, 1.45, 24),
+        new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.85, side: THREE.DoubleSide }),
+      );
+      ring.rotation.x = -Math.PI / 2;
+      const beam = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.16, 0.42, 6.5, 8, 1, true),
+        new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.24, side: THREE.DoubleSide, depthWrite: false }),
+      );
+      beam.position.y = 3.25;
+      grp.add(ring, beam);
+      this.owBeaconGroup.add(grp);
+    };
+
+    for (const st of this.interactStates) {
+      if (st.completed) continue;
+      if (st.def.kind === 'mission_pickup' || st.def.kind === 'mission_drop' || st.def.kind === 'mission_beacon' || st.def.kind === 'poster') {
+        addBeacon(st.def.x, st.def.z, 0xf2b949);
+      }
+    }
+  }
+
+  private refreshOpenWorldInteractables(): void {
+    const base: WorldInteractableState[] = [
+      ...INTERACTABLES.filter((i) => i.kind === 'jacket_swap' || i.kind === 'speech'),
+      ...OPEN_WORLD_SAFEHOUSES,
+    ].map((i) => ({ def: i, completed: false, cooldown: 0 }));
+
+    const active = this.getActiveMission();
+    if (active) {
+      const step = active.steps[this.activeMissionStepIdx];
+      if (step) {
+        const kind =
+          step.kind === 'pickup'
+            ? 'mission_pickup'
+            : step.kind === 'drop'
+              ? 'mission_drop'
+              : step.kind === 'poster'
+                ? 'poster'
+                : 'mission_beacon';
+        base.push({
+          def: {
+            id: `ow-step-${active.id}-${this.activeMissionStepIdx}`,
+            label: `${active.title} · ${step.label}`,
+            actionLabel: step.kind === 'pickup' ? '长按提取物资' : step.kind === 'drop' ? '长按交付' : step.kind === 'poster' ? '长按张贴' : '长按联络',
+            kind,
+            x: step.x,
+            z: step.z,
+            radius: step.radius,
+            holdSeconds: step.holdSeconds,
+            oneTime: true,
+            missionId: active.id,
+          },
+          completed: false,
+          cooldown: 0,
+        });
+      }
+    } else {
+      const nextMain = this.getNextMainMission();
+      if (nextMain && nextMain.steps[0]) {
+        const st0 = nextMain.steps[0];
+        base.push({
+          def: {
+            id: `ow-start-${nextMain.id}`,
+            label: nextMain.title,
+            actionLabel: '长按接取主线任务',
+            kind: 'mission_beacon',
+            x: st0.x,
+            z: st0.z,
+            radius: Math.max(4.0, st0.radius),
+            holdSeconds: 0.9,
+            oneTime: true,
+            missionId: nextMain.id,
+          },
+          completed: false,
+          cooldown: 0,
+        });
+      }
+      // Always expose 2 repeatable side quest beacons in Open World
+      for (const sq of OPEN_WORLD_MISSIONS.filter((m) => m.category === 'side')) {
+        const s0 = sq.steps[0];
+        base.push({
+          def: {
+            id: `ow-side-${sq.id}`,
+            label: sq.title,
+            actionLabel: '长按接取支线',
+            kind: 'mission_beacon',
+            x: s0.x,
+            z: s0.z,
+            radius: 4.0,
+            holdSeconds: 0.85,
+            oneTime: true,
+            missionId: sq.id,
+          },
+          completed: false,
+          cooldown: 0,
+        });
+      }
+    }
+
+    this.interactStates = base;
+    this.world.interactableMarkers.forEach((m, id) => {
+      m.group.visible = this.interactStates.some((st) => st.def.id === id);
+    });
+    this.rebuildOpenWorldBeacons();
+  }
+
+  private loadOpenWorldScene(): void {
+    this.clearDynamicEntities();
+    this.world.resetBarricades();
+    this.crushedBarricadeIds.clear();
+
+    this.mode = 'playing';
+    this.input.setActive(true);
+    this.input.resetCrouch();
+
+    const firstVisit =
+      this.saveData.openWorld.completedMissions.length === 0 &&
+      this.saveData.openWorld.sideQuestsDone === 0 &&
+      this.saveData.openWorld.discoveredDistricts.length <= 1;
+    const spawn = firstVisit ? { x: -16, z: 16 } : this.saveData.openWorld.safehousePos;
+    this.playerX = spawn.x;
+    this.playerZ = spawn.z;
+    this.playerYaw = Math.PI;
+    this.followCam.reset(this.playerYaw, 0.42, 9.8);
+    this.pendingLookX = 0;
+    this.pendingLookY = 0;
+    this.pendingZoom = 0;
+    this.bikeLean = 0;
+    this.playerSpeed = 0;
+    this.playerRig.group.position.set(this.playerX, 0, this.playerZ);
+    this.playerRig.group.rotation.set(0, this.playerYaw, 0);
+    this.playerRig.shirtMat.color.setHex(0xd9d4c7);
+    this.playerRig.carryPack.visible = false;
+    this.prevInteractHeld = false;
+    this.currentDistrictId = getDistrictAt(this.playerX, this.playerZ).id;
+    this.world.updateShadowFocus(this.playerX, this.playerZ);
+    this.world.updateOpenWorldCulling(this.playerX, this.playerZ);
+
+    this.hp = PLAYER_CONSTANTS.maxHp;
+    this.stamina = PLAYER_CONSTANTS.maxStamina;
+    this.carryingSupply = false;
+    this.disguiseTimer = 0;
+    this.hitFlash = 0;
+    this.gasIntensity = 0;
+    this.shakeIntensity = 0;
+    this.vaultTimer = 0;
+    this.spawnGraceTimer = 2.0;
+
+    this.wanted = createWantedState(0, 0);
+    this.momentum = this.saveData.openWorld.openWorldMomentum;
+    this.elapsedSeconds = 0;
+    this.tankEvadeSeconds = 0;
+    this.survivalRemaining = null;
+    this.postersDone = 0;
+    this.suppliesDelivered = 0;
+    this.barricadeBurned = false;
+    this.blackoutActive = false;
+    this.activeHoldId = null;
+    this.activeHoldProgress = 0;
+    this.endingState = null;
+
+    // Auto-select the next uncompleted main mission as active beacon!
+    const nextMain = this.getNextMainMission();
+    this.activeMissionId = nextMain?.id ?? null;
+    this.activeMissionStepIdx = 0;
+
+    this.world.applyTimeOfDay(this.openWorldTimeOfDay, false);
+    this.refreshOpenWorldInteractables();
+
+    // Populate open-world patrols across all districts (light count for smooth mobile FPS)
+    const allRoutes = [...GUARD_PATROL_ROUTES.slice(0, 3), ...OPEN_WORLD_GUARD_ROUTES];
+    allRoutes.forEach((route, i) => {
+      this.spawnGuard(i >= 5 ? 'baton' : 'guard', route, i);
+    });
+    this.spawnApc(-42, OPEN_WORLD_ROAD.centerZ, -20, OPEN_WORLD_ROAD.centerZ, 0);
+    this.spawnApc(42, OPEN_WORLD_ROAD.centerZ, 20, OPEN_WORLD_ROAD.centerZ, 1);
+
+    OPEN_WORLD_BICYCLE_SPAWNS.forEach((pt, idx) => {
+      this.spawnBicycle(pt.x, pt.z, idx === 0 ? Math.PI : 0, idx);
+    });
+    OPEN_WORLD_VAN_SPAWNS.forEach((pt, idx) => {
+      this.spawnVan(pt.x, pt.z, idx === 0 ? Math.PI / 2 : 0, idx);
+    });
   }
 
   private loadChapterScene(def: ChapterDef, nextMode: GameMode): void {
@@ -553,6 +842,23 @@ export class GameEngine {
     };
     this.bicycles.push(agent);
     void upgradeBicycleWithGlb(rig);
+  }
+
+  private spawnVan(x: number, z: number, yaw: number, idx: number): void {
+    const rig = createVanRig(this.textures.contactShadow);
+    rig.group.position.set(x, 0, z);
+    rig.group.rotation.y = yaw;
+    this.entityLayer.add(rig.group);
+    const agent: VanAgent = {
+      id: `van-${idx}`,
+      rig,
+      x,
+      z,
+      yaw,
+      wheelAngle: 0,
+    };
+    this.vans.push(agent);
+    void upgradeVanWithGlb(rig);
   }
 
   private spawnGuard(
@@ -685,7 +991,16 @@ export class GameEngine {
 
   private getSolidColliders() {
     const activeBars = INITIAL_BARRICADES.filter((b) => !this.crushedBarricadeIds.has(b.id));
-    return [...STATIC_COLLIDERS, ...activeBars];
+    const base = this.entryMode === 'open_world' ? OPEN_WORLD_COLLIDERS : STATIC_COLLIDERS;
+    return [...base, ...activeBars];
+  }
+
+  private isInSafeHutong(x: number, z: number): boolean {
+    if (isInHutong(x, z)) return true;
+    if (this.entryMode !== 'open_world') return false;
+    return OPEN_WORLD_HUTONG_REGIONS.some(
+      (r) => x >= r.minX && x <= r.maxX && z >= r.minZ && z <= r.maxZ,
+    );
   }
 
   private loop = (nowMs: number): void => {
@@ -734,8 +1049,13 @@ export class GameEngine {
   }
 
   private getMountedBike(): BicycleAgent | null {
-    if (!this.mountedBikeId) return null;
+    if (!this.mountedBikeId || this.mountedVehicleKind !== 'bicycle') return null;
     return this.bicycles.find((b) => b.id === this.mountedBikeId) ?? null;
+  }
+
+  private getMountedVan(): VanAgent | null {
+    if (!this.mountedBikeId || this.mountedVehicleKind !== 'van') return null;
+    return this.vans.find((v) => v.id === this.mountedBikeId) ?? null;
   }
 
   private findNearestParkedBike(maxDist: number): BicycleAgent | null {
@@ -746,6 +1066,19 @@ export class GameEngine {
       if (d <= bestD) {
         bestD = d;
         best = b;
+      }
+    }
+    return best;
+  }
+
+  private findNearestParkedVan(maxDist: number): VanAgent | null {
+    let best: VanAgent | null = null;
+    let bestD = maxDist;
+    for (const v of this.vans) {
+      const d = distance2D(this.playerX, this.playerZ, v.x, v.z);
+      if (d <= bestD) {
+        bestD = d;
+        best = v;
       }
     }
     return best;
@@ -795,26 +1128,31 @@ export class GameEngine {
     const interactJustPressed = inp.interactHeld && !this.prevInteractHeld;
     this.prevInteractHeld = inp.interactHeld;
 
-    // Quick-tap E to mount/dismount bicycle when not overlapping a station interactable
+    // Quick-tap E to mount/dismount bicycle or cargo van when not overlapping a station interactable
     const nearStation = this.findNearestInteractableState();
     if (interactJustPressed && !nearStation && this.vaultTimer <= 0) {
       if (this.mountedBikeId) {
         const bike = this.getMountedBike();
-        if (bike) {
-          const sideX = bike.x + Math.cos(bike.yaw) * 0.95;
-          const sideZ = bike.z - Math.sin(bike.yaw) * 0.95;
-          const dismountPos = resolveCircleCollisions(
-            sideX,
-            sideZ,
-            PLAYER_CONSTANTS.radius,
-            colliders,
-            { isTank: false, allowVaultBypass: false },
-          );
-          this.playerX = dismountPos.x;
-          this.playerZ = dismountPos.z;
-          bike.rig.basketSupply.visible = false;
-        }
+        const van = this.getMountedVan();
+        const vx = bike ? bike.x : van ? van.x : this.playerX;
+        const vz = bike ? bike.z : van ? van.z : this.playerZ;
+        const vyaw = bike ? bike.yaw : van ? van.yaw : this.playerYaw;
+        const sideOffset = van ? 1.55 : 0.95;
+        const sideX = vx + Math.cos(vyaw) * sideOffset;
+        const sideZ = vz - Math.sin(vyaw) * sideOffset;
+        const dismountPos = resolveCircleCollisions(
+          sideX,
+          sideZ,
+          PLAYER_CONSTANTS.radius,
+          colliders,
+          { isTank: false, allowVaultBypass: false },
+        );
+        this.playerX = dismountPos.x;
+        this.playerZ = dismountPos.z;
+        if (bike) bike.rig.basketSupply.visible = false;
         this.mountedBikeId = null;
+        this.mountedVehicleKind = null;
+        this.playerRig.group.visible = true;
         this.bikeLean = 0;
         this.playerRig.group.rotation.z = 0;
         this.playerRig.carryPack.visible = this.carryingSupply;
@@ -822,8 +1160,21 @@ export class GameEngine {
         this.showBanner('已下车（蹲下可混入人群隐蔽）', 1.8);
       } else {
         const nearbyBike = this.findNearestParkedBike(BIKE_CONSTANTS.mountRadius);
-        if (nearbyBike) {
+        const nearbyVan = this.findNearestParkedVan(VAN_CONSTANTS.mountRadius);
+        if (nearbyVan && (!nearbyBike || distance2D(this.playerX, this.playerZ, nearbyVan.x, nearbyVan.z) < distance2D(this.playerX, this.playerZ, nearbyBike.x, nearbyBike.z))) {
+          this.mountedBikeId = nearbyVan.id;
+          this.mountedVehicleKind = 'van';
+          this.input.resetCrouch();
+          this.playerX = nearbyVan.x;
+          this.playerZ = nearbyVan.z;
+          this.playerYaw = nearbyVan.yaw;
+          this.playerRig.carryPack.visible = false;
+          this.playerRig.group.visible = false;
+          this.haptics.light();
+          this.showBanner('已进入货运厢车！载货不减速且抗打击更强，按 E 下车', 2.6);
+        } else if (nearbyBike) {
           this.mountedBikeId = nearbyBike.id;
+          this.mountedVehicleKind = 'bicycle';
           this.input.resetCrouch();
           this.playerX = nearbyBike.x;
           this.playerZ = nearbyBike.z;
@@ -838,8 +1189,11 @@ export class GameEngine {
     }
 
     const activeBike = this.getMountedBike();
+    const activeVan = this.getMountedVan();
     const ridingBike = activeBike !== null;
-    const effectiveCrouch = ridingBike ? false : inp.crouch;
+    const drivingVan = activeVan !== null;
+    const inVehicle = ridingBike || drivingVan;
+    const effectiveCrouch = inVehicle ? false : inp.crouch;
 
     // Handle vaulting over low barricades (on foot only)
     if (this.vaultTimer > 0) {
@@ -854,7 +1208,7 @@ export class GameEngine {
       );
       this.playerSpeed = 7.5;
     } else {
-      if (!ridingBike && inp.vaultPressed && this.stamina >= 12) {
+      if (!inVehicle && inp.vaultPressed && this.stamina >= 12) {
         const bar = findNearestVaultableBarricade(
           this.playerX,
           this.playerZ,
@@ -874,7 +1228,7 @@ export class GameEngine {
             this.playerX + (dirX / len) * PLAYER_CONSTANTS.vaultDistance,
             this.playerZ + (dirZ / len) * PLAYER_CONSTANTS.vaultDistance,
             PLAYER_CONSTANTS.radius,
-            STATIC_COLLIDERS,
+            this.entryMode === 'open_world' ? OPEN_WORLD_COLLIDERS : STATIC_COLLIDERS,
             { isTank: false, allowVaultBypass: true },
           );
           this.vaultEndX = target.x;
@@ -893,7 +1247,8 @@ export class GameEngine {
       this.gasIntensity += ((inGas ? 1 : 0) - this.gasIntensity) * Math.min(1, dt * 4);
       if (inGas) {
         let dmgRate = effectiveCrouch ? ENEMY_CONSTANTS.gasDamagePerSec * 0.65 : ENEMY_CONSTANTS.gasDamagePerSec;
-        if (ridingBike) dmgRate *= BIKE_CONSTANTS.damageReduction;
+        if (drivingVan) dmgRate *= VAN_CONSTANTS.damageReduction;
+        else if (ridingBike) dmgRate *= BIKE_CONSTANTS.damageReduction;
         this.applyPlayerDamage(dmgRate * dt, false);
       }
 
@@ -917,27 +1272,43 @@ export class GameEngine {
         );
       }
 
-      let maxSpd: number = ridingBike
+      let maxSpd: number = drivingVan
         ? sprinting
-          ? BIKE_CONSTANTS.sprintSpeed
-          : BIKE_CONSTANTS.cruiseSpeed
-        : effectiveCrouch
-          ? PLAYER_CONSTANTS.crouchSpeed
-          : sprinting
-            ? PLAYER_CONSTANTS.sprintSpeed
-            : PLAYER_CONSTANTS.walkSpeed;
+          ? VAN_CONSTANTS.sprintSpeed
+          : VAN_CONSTANTS.cruiseSpeed
+        : ridingBike
+          ? sprinting
+            ? BIKE_CONSTANTS.sprintSpeed
+            : BIKE_CONSTANTS.cruiseSpeed
+          : effectiveCrouch
+            ? PLAYER_CONSTANTS.crouchSpeed
+            : sprinting
+              ? PLAYER_CONSTANTS.sprintSpeed
+              : PLAYER_CONSTANTS.walkSpeed;
       if (this.carryingSupply) {
-        maxSpd *= ridingBike ? BIKE_CONSTANTS.carryMultiplier : PLAYER_CONSTANTS.carryMultiplier;
+        maxSpd *= drivingVan
+          ? VAN_CONSTANTS.carryMultiplier
+          : ridingBike
+            ? BIKE_CONSTANTS.carryMultiplier
+            : PLAYER_CONSTANTS.carryMultiplier;
       }
       if (inGas) {
-        maxSpd *= ridingBike ? BIKE_CONSTANTS.tearGasMultiplier : PLAYER_CONSTANTS.tearGasMultiplier;
+        maxSpd *= drivingVan
+          ? VAN_CONSTANTS.tearGasMultiplier
+          : ridingBike
+            ? BIKE_CONSTANTS.tearGasMultiplier
+            : PLAYER_CONSTANTS.tearGasMultiplier;
       }
 
       let turnDelta = 0;
       if (wishMag > 0.05) {
         wishX /= wishMag;
         wishZ /= wishMag;
-        const moveRadius = ridingBike ? BIKE_CONSTANTS.radius : PLAYER_CONSTANTS.radius;
+        const moveRadius = drivingVan
+          ? VAN_CONSTANTS.radius
+          : ridingBike
+            ? BIKE_CONSTANTS.radius
+            : PLAYER_CONSTANTS.radius;
         const next = resolveCircleCollisions(
           this.playerX + wishX * maxSpd * dt,
           this.playerZ + wishZ * maxSpd * dt,
@@ -951,18 +1322,30 @@ export class GameEngine {
         let diff = targetYaw - this.playerYaw;
         while (diff > Math.PI) diff -= Math.PI * 2;
         while (diff < -Math.PI) diff += Math.PI * 2;
-        turnDelta = diff * Math.min(1, dt * (ridingBike ? 8.5 : 11));
+        turnDelta = diff * Math.min(1, dt * (drivingVan ? 6.2 : ridingBike ? 8.5 : 11));
         this.playerYaw += turnDelta;
         this.playerSpeed = maxSpd * Math.min(1, wishMag);
         if (ridingBike) this.sound.playBikeTick(this.playerSpeed);
-        else this.sound.playFootstep(sprinting, effectiveCrouch);
+        else if (!drivingVan) this.sound.playFootstep(sprinting, effectiveCrouch);
       } else {
-        this.playerSpeed *= ridingBike ? 0.9 : 0.72;
+        this.playerSpeed *= drivingVan ? 0.92 : ridingBike ? 0.9 : 0.72;
         if (ridingBike && this.playerSpeed > 1.4) this.sound.playBikeTick(this.playerSpeed * 0.75);
       }
 
       const groundY = getGroundHeight(this.playerX, this.playerZ);
-      if (activeBike) {
+      if (activeVan) {
+        activeVan.x = this.playerX;
+        activeVan.z = this.playerZ;
+        activeVan.yaw = this.playerYaw;
+        activeVan.wheelAngle -= (this.playerSpeed * dt) / VAN_CONSTANTS.wheelRadius;
+        activeVan.rig.group.position.set(activeVan.x, groundY, activeVan.z);
+        activeVan.rig.group.rotation.y = activeVan.yaw;
+        for (const w of activeVan.rig.wheels) {
+          w.rotation.x = activeVan.wheelAngle;
+        }
+        this.playerRig.group.position.set(this.playerX, groundY, this.playerZ);
+        this.playerRig.group.rotation.set(0, this.playerYaw, 0);
+      } else if (activeBike) {
         activeBike.x = this.playerX;
         activeBike.z = this.playerZ;
         activeBike.yaw = this.playerYaw;
@@ -1013,7 +1396,26 @@ export class GameEngine {
       (z) => z.kind === 'crowd' && distance2D(this.playerX, this.playerZ, z.x, z.z) <= z.radius,
     );
     const inCrowdCrouched = inCrowd && effectiveCrouch;
-    const inHutong = isInHutong(this.playerX, this.playerZ);
+    const inHutong = this.isInSafeHutong(this.playerX, this.playerZ);
+
+    // Open-world district discovery & distance culling
+    if (this.entryMode === 'open_world') {
+      this.world.updateOpenWorldCulling(this.playerX, this.playerZ);
+      const dist = getDistrictAt(this.playerX, this.playerZ);
+      if (dist.id !== this.currentDistrictId) {
+        this.currentDistrictId = dist.id;
+        const disc = this.saveData.openWorld.discoveredDistricts;
+        if (!disc.includes(dist.id)) {
+          this.saveData = updateOpenWorld(this.saveData, {
+            discoveredDistricts: [...disc, dist.id],
+          });
+          saveGame(this.saveData);
+          this.showBanner(`探索新街区：${dist.name} · ${dist.subtitle}`, 3.2);
+        } else {
+          this.showBanner(`进入：${dist.name}`, 2.0);
+        }
+      }
+    }
 
     // Update interactable cooldowns and process hold action
     const doingTask = this.updateInteractables(dt, inp.interactHeld);
@@ -1040,11 +1442,17 @@ export class GameEngine {
       this.tankEvadeSeconds += dt;
     }
 
-    // Survival countdown for Chapter 3
+    // Survival countdown (Classic Chapter 3 OR Open World m6-nightwatch)
     if (this.survivalRemaining !== null) {
       this.survivalRemaining = Math.max(0, this.survivalRemaining - dt);
       if (this.survivalRemaining === 0) {
-        this.finishChapter('held_out', true);
+        if (this.entryMode === 'open_world') {
+          this.survivalRemaining = null;
+          const active = this.getActiveMission();
+          if (active) this.completeOpenWorldMission(active);
+        } else {
+          this.finishChapter('held_out', true);
+        }
       }
     }
 
@@ -1130,7 +1538,10 @@ export class GameEngine {
     }
 
     if (nearest && nearest.cooldown <= 0 && held) {
-      doingTask = nearest.def.kind === 'poster' || nearest.def.kind === 'speech';
+      doingTask =
+        nearest.def.kind === 'poster' ||
+        nearest.def.kind === 'speech' ||
+        nearest.def.kind === 'mission_beacon';
       if (this.activeHoldId !== nearest.def.id) {
         this.activeHoldId = nearest.def.id;
         this.activeHoldProgress = 0;
@@ -1156,12 +1567,119 @@ export class GameEngine {
     return doingTask;
   }
 
+  private completeOpenWorldMission(mission: MissionDef): void {
+    const prev = this.saveData.openWorld;
+    const isMain = mission.category === 'main';
+    const completedMissions = isMain
+      ? Array.from(new Set([...prev.completedMissions, mission.id]))
+      : prev.completedMissions;
+    const sideQuestsDone = isMain ? prev.sideQuestsDone : prev.sideQuestsDone + 1;
+    this.momentum += mission.rewardMomentum;
+    this.carryingSupply = false;
+    this.playerRig.carryPack.visible = false;
+    const bike = this.getMountedBike();
+    if (bike) bike.rig.basketSupply.visible = false;
+
+    this.saveData = updateOpenWorld(this.saveData, {
+      completedMissions,
+      sideQuestsDone,
+      openWorldMomentum: Math.round(this.momentum),
+    });
+    saveGame(this.saveData);
+
+    this.sound.playChime(true);
+    this.haptics.light();
+    this.showBanner(`任务完成：${mission.title} · 声势 +${mission.rewardMomentum}（已自动存档）`, 3.6);
+    this.activeMissionId = null;
+    this.activeMissionStepIdx = 0;
+    this.survivalRemaining = null;
+    this.refreshOpenWorldInteractables();
+  }
+
+  private advanceOpenWorldMissionStep(missionId: string): void {
+    const mission = OPEN_WORLD_MISSIONS.find((m) => m.id === missionId);
+    if (!mission) return;
+    if (this.activeMissionId !== missionId) {
+      this.activeMissionId = missionId;
+      this.activeMissionStepIdx = 0;
+      if (mission.timeOfDay !== this.openWorldTimeOfDay) {
+        this.openWorldTimeOfDay = mission.timeOfDay;
+        this.world.applyTimeOfDay(this.openWorldTimeOfDay, this.blackoutActive);
+      }
+      if (mission.startWantedHeat > this.wanted.heat) {
+        this.wanted = createWantedState(mission.startWantedHeat, 0);
+        this.handleWantedEscalation(this.wanted.level);
+      }
+      this.showBanner(`已接取：${mission.title} — ${mission.summary}`, 3.4);
+      this.refreshOpenWorldInteractables();
+      return;
+    }
+
+    const doneStep = mission.steps[this.activeMissionStepIdx];
+    if (doneStep?.kind === 'pickup') {
+      this.carryingSupply = true;
+      const bike = this.getMountedBike();
+      if (bike) {
+        bike.rig.basketSupply.visible = true;
+        this.playerRig.carryPack.visible = false;
+      } else if (!this.getMountedVan()) {
+        this.playerRig.carryPack.visible = true;
+      }
+      this.sound.playChime(true);
+      this.haptics.light();
+      this.showBanner('已取得任务物品！沿金色箭头送达目的地', 2.6);
+    }
+
+    this.activeMissionStepIdx++;
+    if (this.activeMissionStepIdx >= mission.steps.length) {
+      if (mission.survivalSeconds && mission.survivalSeconds > 0 && this.survivalRemaining === null) {
+        this.survivalRemaining = mission.survivalSeconds;
+        this.wanted = createWantedState(4.05, 3);
+        this.handleWantedEscalation(this.wanted.level);
+        this.showBanner(`封锁开始！利用胡同窄巷与载具撑过 ${mission.survivalSeconds}s`, 3.6);
+        this.refreshOpenWorldInteractables();
+        return;
+      }
+      this.completeOpenWorldMission(mission);
+      return;
+    }
+    this.refreshOpenWorldInteractables();
+  }
+
   private completeInteractable(st: WorldInteractableState): void {
     const def = st.def;
     if (def.oneTime) {
       st.completed = true;
       const m = this.world.interactableMarkers.get(def.id);
       if (m) m.group.visible = false;
+    }
+
+    if (this.entryMode === 'open_world' && def.missionId) {
+      this.advanceOpenWorldMissionStep(def.missionId);
+      return;
+    }
+
+    if (def.kind === 'safehouse') {
+      this.hp = PLAYER_CONSTANTS.maxHp;
+      this.wanted = createWantedState(0, 0);
+      this.saveData = updateOpenWorld(this.saveData, {
+        safehousePos: { x: def.x, z: def.z },
+        openWorldMomentum: Math.round(this.momentum),
+      });
+      saveGame(this.saveData);
+      st.cooldown = 4.0;
+      this.sound.playChime(true);
+      this.haptics.light();
+      this.showBanner(`已在「${def.label}」休整存档 · 生命回满/通缉清除（暂停菜单可切换时段）`, 3.4);
+      return;
+    }
+    if (def.kind === 'clinic') {
+      this.hp = PLAYER_CONSTANTS.maxHp;
+      st.cooldown = 6.0;
+      this.sound.playChime(true);
+      this.haptics.light();
+      this.showBanner('已包扎治疗 · 生命值回满', 2.4);
+      return;
     }
 
     if (def.kind === 'poster') {
@@ -1372,7 +1890,7 @@ export class GameEngine {
         apc.gasCooldown = 14;
         const gx = Math.max(-28, Math.min(28, this.playerX + (Math.random() - 0.5) * 10));
         const gz = Math.max(-28, Math.min(20, this.playerZ + (Math.random() - 0.5) * 8));
-        if (!isInHutong(gx, gz)) {
+        if (!this.isInSafeHutong(gx, gz)) {
           this.spawnGasCloud(gx, gz, 22);
         }
       }
@@ -1383,7 +1901,7 @@ export class GameEngine {
       const pdx = this.playerX - tk.x;
       const pdz = this.playerZ - tk.z;
       const pdist = Math.hypot(pdx, pdz);
-      const playerInHutong = isInHutong(this.playerX, this.playerZ);
+      const playerInHutong = this.isInSafeHutong(this.playerX, this.playerZ);
 
       const canSee =
         !inUnderpass &&
@@ -1554,7 +2072,24 @@ export class GameEngine {
       this.haptics.hit();
     }
     if (this.hp <= 0 && this.mode === 'playing') {
-      this.finishChapter('arrested', false);
+      if (this.entryMode === 'open_world') {
+        const sp = this.saveData.openWorld.safehousePos;
+        this.hp = PLAYER_CONSTANTS.maxHp;
+        this.playerX = sp.x;
+        this.playerZ = sp.z;
+        this.mountedBikeId = null;
+        this.mountedVehicleKind = null;
+        this.playerRig.group.visible = true;
+        this.carryingSupply = false;
+        this.playerRig.carryPack.visible = false;
+        this.wanted = createWantedState(0, 0);
+        this.survivalRemaining = null;
+        this.spawnGraceTimer = 3.0;
+        this.sound.playChime(false);
+        this.showBanner('已撤回安全屋休整（任务进度已保留）', 3.4);
+      } else {
+        this.finishChapter('arrested', false);
+      }
     }
   }
 
@@ -1638,7 +2173,7 @@ export class GameEngine {
       lookDeltaY: lookY,
       zoomDelta: zoom,
       shakeIntensity: this.shakeIntensity,
-      staticColliders: STATIC_COLLIDERS,
+      staticColliders: this.entryMode === 'open_world' ? OPEN_WORLD_COLLIDERS : STATIC_COLLIDERS,
       tanks: this.tanks,
       apcs: this.apcs,
     });
@@ -1704,7 +2239,19 @@ export class GameEngine {
       };
     }
     if (!this.mountedBikeId) {
+      const van = this.findNearestParkedVan(VAN_CONSTANTS.mountRadius);
       const bike = this.findNearestParkedBike(BIKE_CONSTANTS.mountRadius);
+      if (van && (!bike || distance2D(this.playerX, this.playerZ, van.x, van.z) < distance2D(this.playerX, this.playerZ, bike.x, bike.z))) {
+        return {
+          id: van.id,
+          label: '街区货运厢车',
+          actionLabel: '点击上车驾驶（载货不减速）',
+          kind: 'van',
+          progress: 0,
+          isRadical: false,
+          cooldownLeft: 0,
+        };
+      }
       if (bike) {
         return {
           id: bike.id,
@@ -1734,10 +2281,17 @@ export class GameEngine {
         items.push({ x: bike.x, z: bike.z, kind: 'bicycle' });
       }
     }
+    for (const van of this.vans) {
+      if (van.id !== this.mountedBikeId) {
+        items.push({ x: van.x, z: van.z, kind: 'van' });
+      }
+    }
     for (const st of this.interactStates) {
       if (st.completed) continue;
       if (st.def.kind === 'burn_barricade' && this.crushedBarricadeIds.has('bar-5')) continue;
       if (st.def.kind === 'jacket_swap') items.push({ x: st.def.x, z: st.def.z, kind: 'jacket' });
+      else if (st.def.kind === 'safehouse') items.push({ x: st.def.x, z: st.def.z, kind: 'safehouse' });
+      else if (st.def.kind === 'clinic') items.push({ x: st.def.x, z: st.def.z, kind: 'clinic' });
       else if (
         !(st.def.kind === 'supply_drop' && !this.carryingSupply) &&
         !(st.def.kind === 'exit_gate' && !this.canExitChapter())
@@ -1768,7 +2322,56 @@ export class GameEngine {
       (z) => z.kind === 'crowd' && distance2D(this.playerX, this.playerZ, z.x, z.z) <= z.radius,
     );
     const guidanceCtx = this.getGuidanceContext();
-    const guidance = computeChapterGuidance(guidanceCtx);
+    const activeMission = this.getActiveMission();
+    const districtDef = getDistrictById(this.currentDistrictId);
+
+    let guidance = computeChapterGuidance(guidanceCtx);
+    let objectives = buildChapterObjectives(guidanceCtx);
+
+    if (this.entryMode === 'open_world') {
+      const targetState = this.interactStates.find((s) => !s.completed && s.def.missionId);
+      if (activeMission && targetState) {
+        const dist = Math.max(0, Math.round(distance2D(this.playerX, this.playerZ, targetState.def.x, targetState.def.z)));
+        guidance = {
+          tutorialHint: {
+            step: activeMission.category === 'main' ? '开放主线' : '支线任务',
+            text: `${activeMission.title}：${activeMission.summary}（可骑自行车或驾驶厢车穿行东西胡同与南城）`,
+          },
+          waypoint: { x: targetState.def.x, z: targetState.def.z, label: targetState.def.label, distance: dist },
+        };
+      } else if (this.survivalRemaining !== null) {
+        guidance = {
+          tutorialHint: { step: '黎明封锁', text: '坚持倒计时结束！坦克无法进入胡同窄巷与南城。' },
+          waypoint: { x: -107, z: 56, label: '西胡同安全屋', distance: Math.round(distance2D(this.playerX, this.playerZ, -107, 56)) },
+        };
+      } else {
+        guidance = {
+          tutorialHint: { step: '自由漫游', text: '已探索全城主线！前往安全屋可切换时段，或在街头接取重复支线。' },
+          waypoint: null,
+        };
+      }
+
+      objectives = [
+        {
+          id: 'ow-main',
+          label: '主线任务进度',
+          done: this.saveData.openWorld.completedMissions.length >= MAIN_MISSION_IDS.length,
+          progressText: `${this.saveData.openWorld.completedMissions.length}/${MAIN_MISSION_IDS.length}`,
+        },
+        {
+          id: 'ow-dist',
+          label: '已探索街区',
+          done: this.saveData.openWorld.discoveredDistricts.length >= 5,
+          progressText: `${this.saveData.openWorld.discoveredDistricts.length}/5`,
+        },
+        {
+          id: 'ow-cur',
+          label: activeMission ? activeMission.title : '自由探索 / 支线',
+          done: false,
+          progressText: `支线 ${this.saveData.openWorld.sideQuestsDone}`,
+        },
+      ];
+    }
 
     if (this.mode === 'playing' && guidance.waypoint && guidance.waypoint.distance > 3) {
       const dx = guidance.waypoint.x - this.playerX;
@@ -1788,7 +2391,13 @@ export class GameEngine {
 
     const snap: HudSnapshot = {
       mode: this.mode,
+      entryMode: this.entryMode,
       chapter: this.chapter,
+      districtName: districtDef.name,
+      activeMissionTitle: activeMission?.title ?? null,
+      completedMissionCount: this.saveData.openWorld.completedMissions.length,
+      totalMainMissions: MAIN_MISSION_IDS.length,
+      timeOfDay: this.entryMode === 'open_world' ? this.openWorldTimeOfDay : this.chapter.timeOfDay,
       hp: Math.round(this.hp),
       maxHp: PLAYER_CONSTANTS.maxHp,
       stamina: Math.round(this.stamina),
@@ -1798,11 +2407,12 @@ export class GameEngine {
       wantedSpotted: this.wanted.spotted,
       wantedCooldownRatio: this.wanted.cooldownRatio,
       momentum: Math.round(this.momentum),
-      targetMomentum: this.chapter.targetMomentum,
+      targetMomentum: this.entryMode === 'open_world' ? Math.max(200, Math.round(this.momentum)) : this.chapter.targetMomentum,
       elapsedSeconds: this.elapsedSeconds,
       survivalRemaining: this.survivalRemaining,
       isCrouching: !this.mountedBikeId && this.input.isCrouchToggled(),
       isRidingBike: this.mountedBikeId !== null,
+      vehicleKind: this.mountedVehicleKind,
       isHiddenInCrowd: !this.mountedBikeId && inCrowd && this.input.isCrouchToggled(),
       isInUnderpass: inUnderpass,
       isCarryingSupply: this.carryingSupply,
@@ -1811,7 +2421,7 @@ export class GameEngine {
       hitFlash: this.hitFlash,
       gasIntensity: this.gasIntensity,
       statusBanner: this.statusBanner,
-      objectives: buildChapterObjectives(guidanceCtx),
+      objectives,
       tutorialHint: guidance.tutorialHint,
       waypoint: guidance.waypoint,
       prompt: this.buildPrompt(),

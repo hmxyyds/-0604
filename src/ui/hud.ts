@@ -4,6 +4,7 @@ import {
   STATIC_COLLIDERS,
   WORLD_BOUNDS,
 } from '../game/constants.ts';
+import { OPEN_WORLD_BOUNDS, OPEN_WORLD_COLLIDERS } from '../game/districts.ts';
 import type { GameEngine } from '../game/engine.ts';
 import type {
   ChapterId,
@@ -58,6 +59,7 @@ export class HudController {
   private quickMuteBtn: HTMLButtonElement | null = null;
   private titleAssetProgressEl: HTMLSpanElement | null = null;
   private minimapBg: HTMLCanvasElement | null = null;
+  private owMinimapBg: HTMLCanvasElement | null = null;
 
   // Dirty-check caches to avoid redundant DOM writes at 15Hz
   private lastPillsHtml = '';
@@ -227,18 +229,20 @@ export class HudController {
 
     const q = save.settings.quality;
     const endingCount = save.unlockedEndings.length;
+    const ow = save.openWorld;
 
     overlay.innerHTML = `
       <div class="title-top">
-        <div class="title-kicker">3D Web Demo · 本地自动存档</div>
+        <div class="title-kicker">3D Web Open World &amp; Classic Demo · 本地自动存档</div>
         <h1 class="title-heading">长安街突围</h1>
         <p class="title-sub">
-          第三人称街区潜行与通缉躲避 Demo。在红墙、长安街、胡同窄巷与地下通道之间周旋——坦克无法驶入窄巷。支持手机横屏触控与桌面键鼠。
+          全新无缝 300m×220m 开放街区已上线：中心广场、西胡同安全屋、东街医院急救站、南城印刷坊与东西公交枢纽。可骑自行车或驾驶货运厢车穿行窄巷——坦克无法进入胡同。
         </p>
         <div class="title-actions">
-          <button id="btn-start-game" class="btn btn-primary">进入选中关卡</button>
-          <button id="btn-jump-ch2" class="btn btn-sm">Demo 直跳：第 2 关自行车物资</button>
-          <button id="btn-unlock-all" class="btn btn-sm">Demo 直跳：第 3 关坦克突围</button>
+          <button id="btn-start-open-world" class="btn btn-primary">进入开放世界（自由漫游）</button>
+          <button id="btn-start-game" class="btn">经典模式：选中关卡</button>
+          <button id="btn-jump-ch2" class="btn btn-sm">第 2 关</button>
+          <button id="btn-unlock-all" class="btn btn-sm">第 3 关</button>
         </div>
       </div>
 
@@ -246,9 +250,9 @@ export class HudController {
 
       <div class="title-footer">
         <div>
-          已解锁结局：${endingCount}/3 · 操控：WASD/左摇杆 · Shift 奔跑 · Space 翻越 · C 蹲下 · E 互动/上下车
+          开放世界：主线 ${ow.completedMissions.length}/6 · 街区 ${ow.discoveredDistricts.length}/5 · 支线 ${ow.sideQuestsDone} · 结局 ${endingCount}/3
           <span id="title-asset-progress" class="asset-progress"></span>
-          <span style="opacity:0.65;margin-left:8px;">Bicycle, Bus &amp; Bullhorn by Poly by Google (CC BY 3.0, Poly Pizza)</span>
+          <span style="opacity:0.65;margin-left:8px;">Bicycle, Bus &amp; Bullhorn by Poly by Google (CC BY 3.0) · Van/Ambulance/Sedan by Kenney &amp; Quaternius (CC0)</span>
         </div>
         <div class="footer-controls">
           <span>画质</span>
@@ -274,6 +278,10 @@ export class HudController {
         const id = card.dataset.chapter as ChapterId;
         if (!card.disabled) this.engine.startChapter(id);
       });
+    });
+
+    overlay.querySelector('#btn-start-open-world')?.addEventListener('click', () => {
+      this.engine.startOpenWorld();
     });
 
     overlay.querySelector('#btn-start-game')?.addEventListener('click', () => {
@@ -481,11 +489,22 @@ export class HudController {
     const backdrop = document.createElement('div');
     backdrop.className = 'modal-backdrop hud-interactive';
     const q = save.settings.quality;
+    const isOw = snap.entryMode === 'open_world';
+    const todLabel = (t: HudSnapshot['timeOfDay']) =>
+      t === 'morning' ? '清晨' : t === 'dusk' ? '黄昏' : '深夜';
     backdrop.innerHTML = `
       <div class="modal-card">
         <div class="modal-title">已暂停</div>
-        <div class="modal-sub">${snap.chapter.title} · 估计帧率 ${snap.fpsEstimate} FPS</div>
+        <div class="modal-sub">${isOw ? `开放世界 · ${snap.districtName}` : snap.chapter.title} · 估计帧率 ${snap.fpsEstimate} FPS</div>
 
+        ${
+          isOw
+            ? `<div class="setting-row">
+                <span>时段切换（光影 / 天空盒）</span>
+                <button id="pause-time-btn" class="btn btn-sm btn-active">${todLabel(snap.timeOfDay)} → 切换</button>
+              </div>`
+            : ''
+        }
         <div class="setting-row">
           <span>画质档位</span>
           <div style="display:flex;gap:6px;">
@@ -520,13 +539,17 @@ export class HudController {
         </div>
 
         <div class="modal-actions">
-          <button id="btn-back-title" class="btn">返回选关</button>
-          <button id="btn-restart-ch" class="btn">重玩本关</button>
+          <button id="btn-back-title" class="btn">返回主菜单</button>
+          <button id="btn-restart-ch" class="btn">${isOw ? '回到安全屋' : '重玩本关'}</button>
           <button id="btn-resume" class="btn btn-primary">继续游戏</button>
         </div>
       </div>
     `;
 
+    backdrop.querySelector('#pause-time-btn')?.addEventListener('click', (e) => {
+      const next = this.engine.cycleOpenWorldTimeOfDay();
+      (e.currentTarget as HTMLButtonElement).textContent = `${todLabel(next)} → 切换`;
+    });
     backdrop.querySelectorAll<HTMLButtonElement>('[data-q]').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.engine.applyQuality(btn.dataset.q as QualityTier);
@@ -558,9 +581,10 @@ export class HudController {
       b.classList.toggle('btn-active', next);
     });
     backdrop.querySelector('#btn-resume')?.addEventListener('click', () => this.engine.setPaused(false));
-    backdrop.querySelector('#btn-restart-ch')?.addEventListener('click', () =>
-      this.engine.startChapter(snap.chapter.id),
-    );
+    backdrop.querySelector('#btn-restart-ch')?.addEventListener('click', () => {
+      if (isOw) this.engine.startOpenWorld();
+      else this.engine.startChapter(snap.chapter.id);
+    });
     backdrop.querySelector('#btn-back-title')?.addEventListener('click', () =>
       this.engine.returnToTitle(),
     );
@@ -661,11 +685,15 @@ export class HudController {
 
     if (this.statusPills) {
       const pills: string[] = [];
-      if (snap.isRidingBike) pills.push('<span class="pill pill-stealth">骑行中 · 移速提升/减伤</span>');
+      if (snap.entryMode === 'open_world') {
+        pills.push(`<span class="pill pill-stealth">${snap.districtName}</span>`);
+      }
+      if (snap.vehicleKind === 'van') pills.push('<span class="pill pill-stealth">货运厢车 · 载货不减速</span>');
+      else if (snap.isRidingBike) pills.push('<span class="pill pill-stealth">骑行中 · 移速提升/减伤</span>');
       if (snap.isInUnderpass) pills.push('<span class="pill pill-stealth">地下通道 · 隐蔽</span>');
       else if (snap.isHiddenInCrowd) pills.push('<span class="pill pill-stealth">人群隐蔽中</span>');
       if (snap.disguiseActive) pills.push('<span class="pill pill-stealth">市民外套伪装</span>');
-      if (snap.isCarryingSupply) pills.push(snap.isRidingBike ? '<span class="pill pill-warn">后座载有物资</span>' : '<span class="pill pill-warn">搬运物资（减速）</span>');
+      if (snap.isCarryingSupply) pills.push(snap.vehicleKind === 'van' ? '<span class="pill pill-warn">车厢载有物资</span>' : snap.isRidingBike ? '<span class="pill pill-warn">后座载有物资</span>' : '<span class="pill pill-warn">搬运物资（减速）</span>');
       if (snap.isInTearGas) pills.push('<span class="pill pill-danger">催泪瓦斯影响</span>');
       if (snap.isBlackout) pills.push('<span class="pill pill-danger">广场熄灯</span>');
       const pillsHtml = pills.join('');
@@ -677,7 +705,7 @@ export class HudController {
 
     if (this.touchInteractBtn) {
       const btnHtml =
-        snap.prompt?.kind === 'bicycle'
+        snap.prompt?.kind === 'bicycle' || snap.prompt?.kind === 'van'
           ? '上车<small>E</small>'
           : snap.isRidingBike && !snap.prompt
             ? '下车<small>E</small>'
@@ -790,23 +818,26 @@ export class HudController {
     }
 
     if (this.minimapCanvas) {
-      this.drawMinimap(this.minimapCanvas, snap.minimap);
+      this.drawMinimap(this.minimapCanvas, snap.minimap, snap.entryMode === 'open_world');
     }
   }
 
-  private ensureMinimapBg(w: number, h: number): HTMLCanvasElement {
-    if (this.minimapBg && this.minimapBg.width === w && this.minimapBg.height === h) {
-      return this.minimapBg;
+  private ensureMinimapBg(w: number, h: number, isOpenWorld: boolean): HTMLCanvasElement {
+    const cached = isOpenWorld ? this.owMinimapBg : this.minimapBg;
+    if (cached && cached.width === w && cached.height === h) {
+      return cached;
     }
     const bg = document.createElement('canvas');
     bg.width = w;
     bg.height = h;
     const ctx = bg.getContext('2d');
+    const bounds = isOpenWorld ? OPEN_WORLD_BOUNDS : WORLD_BOUNDS;
+    const colliders = isOpenWorld ? OPEN_WORLD_COLLIDERS : STATIC_COLLIDERS;
     if (ctx) {
       const mapX = (x: number) =>
-        ((x - WORLD_BOUNDS.minX) / (WORLD_BOUNDS.maxX - WORLD_BOUNDS.minX)) * w;
+        ((x - bounds.minX) / (bounds.maxX - bounds.minX)) * w;
       const mapZ = (z: number) =>
-        ((z - WORLD_BOUNDS.minZ) / (WORLD_BOUNDS.maxZ - WORLD_BOUNDS.minZ)) * h;
+        ((z - bounds.minZ) / (bounds.maxZ - bounds.minZ)) * h;
 
       // Background square
       ctx.fillStyle = '#242320';
@@ -822,9 +853,13 @@ export class HudController {
       ctx.fillStyle = 'rgba(72, 92, 76, 0.25)';
       ctx.fillRect(0, mapZ(-12), mapX(-36.5), h - mapZ(-12));
       ctx.fillRect(mapX(36.5), mapZ(-12), w - mapX(36.5), h - mapZ(-12));
+      if (isOpenWorld) {
+        ctx.fillStyle = 'rgba(116, 98, 76, 0.22)';
+        ctx.fillRect(mapX(-74), mapZ(54), mapX(74) - mapX(-74), h - mapZ(54));
+      }
 
       // Static buildings & walls
-      for (const b of STATIC_COLLIDERS) {
+      for (const b of colliders) {
         if (b.tankOnly) continue;
         ctx.fillStyle =
           b.kind === 'city_wall' || b.kind === 'gatehouse'
@@ -835,21 +870,23 @@ export class HudController {
         ctx.fillRect(mapX(b.minX), mapZ(b.minZ), mapX(b.maxX) - mapX(b.minX), mapZ(b.maxZ) - mapZ(b.minZ));
       }
     }
-    this.minimapBg = bg;
+    if (isOpenWorld) this.owMinimapBg = bg;
+    else this.minimapBg = bg;
     return bg;
   }
 
-  private drawMinimap(canvas: HTMLCanvasElement, items: MinimapEntity[]): void {
+  private drawMinimap(canvas: HTMLCanvasElement, items: MinimapEntity[], isOpenWorld: boolean): void {
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     const w = canvas.width;
     const h = canvas.height;
-    ctx.drawImage(this.ensureMinimapBg(w, h), 0, 0);
+    ctx.drawImage(this.ensureMinimapBg(w, h, isOpenWorld), 0, 0);
 
+    const bounds = isOpenWorld ? OPEN_WORLD_BOUNDS : WORLD_BOUNDS;
     const mapX = (x: number) =>
-      ((x - WORLD_BOUNDS.minX) / (WORLD_BOUNDS.maxX - WORLD_BOUNDS.minX)) * w;
+      ((x - bounds.minX) / (bounds.maxX - bounds.minX)) * w;
     const mapZ = (z: number) =>
-      ((z - WORLD_BOUNDS.minZ) / (WORLD_BOUNDS.maxZ - WORLD_BOUNDS.minZ)) * h;
+      ((z - bounds.minZ) / (bounds.maxZ - bounds.minZ)) * h;
 
     // Dynamic entities
     for (const it of items) {
@@ -858,50 +895,67 @@ export class HudController {
       if (it.kind === 'gas') {
         ctx.fillStyle = 'rgba(170, 188, 96, 0.45)';
         ctx.beginPath();
-        ctx.arc(px, pz, 11, 0, Math.PI * 2);
+        ctx.arc(px, pz, isOpenWorld ? 7 : 11, 0, Math.PI * 2);
         ctx.fill();
       } else if (it.kind === 'crowd') {
         ctx.fillStyle = 'rgba(130, 165, 195, 0.35)';
         ctx.beginPath();
-        ctx.arc(px, pz, 7, 0, Math.PI * 2);
+        ctx.arc(px, pz, isOpenWorld ? 4.5 : 7, 0, Math.PI * 2);
         ctx.fill();
       } else if (it.kind === 'underpass') {
         ctx.fillStyle = '#6aa7e3';
-        ctx.fillRect(px - 4, pz - 4, 8, 8);
-      } else if (it.kind === 'bicycle') {
-        ctx.fillStyle = '#5eead4';
+        ctx.fillRect(px - 3.5, pz - 3.5, 7, 7);
+      } else if (it.kind === 'safehouse') {
+        ctx.fillStyle = '#4ade80';
         ctx.beginPath();
-        ctx.arc(px, pz, 4.2, 0, Math.PI * 2);
+        ctx.arc(px, pz, 4.8, 0, Math.PI * 2);
         ctx.fill();
         ctx.strokeStyle = '#0f2f2b';
         ctx.lineWidth = 1.2;
         ctx.stroke();
+      } else if (it.kind === 'clinic') {
+        ctx.fillStyle = '#f8fafc';
+        ctx.fillRect(px - 4.5, pz - 4.5, 9, 9);
+        ctx.fillStyle = '#dc2626';
+        ctx.fillRect(px - 1, pz - 3, 2, 6);
+        ctx.fillRect(px - 3, pz - 1, 6, 2);
+      } else if (it.kind === 'van') {
+        ctx.fillStyle = '#f59e0b';
+        ctx.fillRect(px - 4, pz - 3, 8, 6);
+      } else if (it.kind === 'bicycle') {
+        ctx.fillStyle = '#5eead4';
+        ctx.beginPath();
+        ctx.arc(px, pz, 3.8, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#0f2f2b';
+        ctx.lineWidth = 1.1;
+        ctx.stroke();
       } else if (it.kind === 'jacket') {
         ctx.fillStyle = '#5aa983';
         ctx.beginPath();
-        ctx.arc(px, pz, 4, 0, Math.PI * 2);
+        ctx.arc(px, pz, 3.6, 0, Math.PI * 2);
         ctx.fill();
       } else if (it.kind === 'objective') {
         ctx.fillStyle = '#f0be59';
         ctx.beginPath();
-        ctx.arc(px, pz, 4.5, 0, Math.PI * 2);
+        ctx.arc(px, pz, 4.8, 0, Math.PI * 2);
         ctx.fill();
       } else if (it.kind === 'guard' || it.kind === 'baton') {
         ctx.fillStyle = it.alerted ? '#ff4a33' : it.kind === 'baton' ? '#e88b42' : '#d8cfc0';
         ctx.beginPath();
-        ctx.arc(px, pz, 3.2, 0, Math.PI * 2);
+        ctx.arc(px, pz, 2.8, 0, Math.PI * 2);
         ctx.fill();
       } else if (it.kind === 'apc') {
         ctx.fillStyle = '#d98838';
-        ctx.fillRect(px - 5, pz - 4, 10, 8);
+        ctx.fillRect(px - 4.5, pz - 3.5, 9, 7);
       } else if (it.kind === 'tank') {
         ctx.save();
         ctx.translate(px, pz);
         ctx.rotate(-(it.yaw ?? 0));
         ctx.fillStyle = '#e0422f';
-        ctx.fillRect(-5.5, -7, 11, 14);
+        ctx.fillRect(-5, -6, 10, 12);
         ctx.fillStyle = '#ffd166';
-        ctx.fillRect(-1.5, -10, 3, 6);
+        ctx.fillRect(-1.5, -9, 3, 5);
         ctx.restore();
       } else if (it.kind === 'player') {
         ctx.save();

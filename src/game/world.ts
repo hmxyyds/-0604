@@ -19,6 +19,7 @@ import {
   upgradeMaterialsWithWebp,
 } from './pbrLoader.ts';
 import { type Batch2PropHandles, loadBatch2WorldProps } from './worldProps.ts';
+import { buildOpenWorldLayer } from './openWorldBuilder.ts';
 
 export interface WorldHandles {
   root: THREE.Group;
@@ -35,6 +36,8 @@ export interface WorldHandles {
   applyQuality: (tier: QualityTier) => void;
   updateCrowdSway: (time: number, dt?: number) => void;
   updateShadowFocus: (x: number, z: number) => void;
+  setOpenWorldMode: (enabled: boolean) => void;
+  updateOpenWorldCulling: (x: number, z: number) => void;
   resetBarricades: () => void;
   burnBarricadeVisual: (id: string) => THREE.Object3D;
 }
@@ -153,8 +156,10 @@ export function buildWorld(
   const sky = createSkyDome();
   scene.add(sky.mesh);
 
-  // Cached real skyboxes (Poly Haven CC0 dawn & night) + PMREM metallic reflections
-  let skyboxes: SkyboxPair = { dawn: null, night: null };
+  // Cached real skyboxes (Poly Haven CC0 dawn, dusk & night) + PMREM metallic reflections
+  let skyboxes: SkyboxPair = { dawn: null, dusk: null, night: null };
+  const openWorldLayer = buildOpenWorldLayer(textures);
+  scene.add(openWorldLayer.group);
   let lastTod: TimeOfDay = 'morning';
   let lastBlackout = false;
   const pmrem = renderer ? new THREE.PMREMGenerator(renderer) : null;
@@ -992,15 +997,20 @@ export function buildWorld(
       streetLights.forEach((l) => (l.intensity = 0));
       applyEnvFromEquirect('eq-morning', skyboxes.dawn, 0x5c89b8, 0xd8cbb6, 0x5c564a);
     } else if (tod === 'dusk') {
-      scene.background = null;
-      sky.mesh.visible = true;
-      sky.uniforms.uTopColor.value.setHex(0x2d354c);
-      sky.uniforms.uHorizonColor.value.setHex(0xd98c57);
-      sky.uniforms.uBottomColor.value.setHex(0x3a3029);
-      sky.uniforms.uSunDir.value.set(-0.85, 0.14, -0.35);
-      sky.uniforms.uSunColor.value.setHex(0xffb870);
-      sky.uniforms.uSunGlow.value = 1.25;
-      scene.fog = new THREE.FogExp2(0x82604c, 0.0094);
+      if (skyboxes.dusk) {
+        scene.background = skyboxes.dusk;
+        sky.mesh.visible = false;
+      } else {
+        scene.background = null;
+        sky.mesh.visible = true;
+        sky.uniforms.uTopColor.value.setHex(0x2d354c);
+        sky.uniforms.uHorizonColor.value.setHex(0xd98c57);
+        sky.uniforms.uBottomColor.value.setHex(0x3a3029);
+        sky.uniforms.uSunDir.value.set(-0.85, 0.14, -0.35);
+        sky.uniforms.uSunColor.value.setHex(0xffb870);
+        sky.uniforms.uSunGlow.value = 1.25;
+      }
+      scene.fog = new THREE.FogExp2(0x82604c, 0.0086);
       sunLight.color.setHex(0xffb370);
       sunLight.intensity = 1.48;
       sunLight.position.set(-55, 22, -18);
@@ -1015,7 +1025,7 @@ export function buildWorld(
       dustMat.color.setHex(0xf2cfa2);
       dustMat.opacity = 0.36;
       streetLights.forEach((l) => (l.intensity = blackout ? 0 : 14));
-      rebuildEnv('dusk', 0x37415c, 0xcc8858, 0x38302a);
+      applyEnvFromEquirect('eq-dusk', skyboxes.dusk, 0x37415c, 0xcc8858, 0x38302a);
     } else {
       const top = blackout ? 0x090d16 : 0x131b30;
       const hor = blackout ? 0x151b28 : 0x313c57;
@@ -1158,6 +1168,8 @@ export function buildWorld(
     applyQuality,
     updateCrowdSway,
     updateShadowFocus,
+    setOpenWorldMode: (enabled: boolean) => openWorldLayer.setEnabled(enabled),
+    updateOpenWorldCulling: (x: number, z: number) => openWorldLayer.updateCulling(x, z),
     resetBarricades,
     burnBarricadeVisual,
   };

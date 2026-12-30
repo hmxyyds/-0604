@@ -44,6 +44,28 @@ export interface Aabb2D {
     | 'boundary';
 }
 
+export type GameEntryMode = 'classic' | 'open_world';
+
+export type VehicleKind = 'bicycle' | 'van';
+
+export type DistrictId =
+  | 'square'
+  | 'hutong_west'
+  | 'hospital_east'
+  | 'print_south'
+  | 'stations';
+
+export interface DistrictDef {
+  id: DistrictId;
+  name: string;
+  subtitle: string;
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  tintHex: number;
+}
+
 export interface SafeZone {
   id: string;
   label: string;
@@ -57,13 +79,58 @@ export interface InteractableDef {
   id: string;
   label: string;
   actionLabel: string;
-  kind: 'poster' | 'speech' | 'supply_pickup' | 'supply_drop' | 'jacket_swap' | 'burn_barricade' | 'exit_gate';
+  kind:
+    | 'poster'
+    | 'speech'
+    | 'supply_pickup'
+    | 'supply_drop'
+    | 'jacket_swap'
+    | 'burn_barricade'
+    | 'exit_gate'
+    | 'safehouse'
+    | 'clinic'
+    | 'mission_pickup'
+    | 'mission_drop'
+    | 'mission_beacon';
   x: number;
   z: number;
   radius: number;
   holdSeconds: number;
   chapterIds?: ChapterId[];
   oneTime?: boolean;
+  missionId?: string;
+}
+
+export interface MissionStepDef {
+  label: string;
+  kind: 'poster' | 'pickup' | 'drop' | 'beacon' | 'survive';
+  x: number;
+  z: number;
+  radius: number;
+  holdSeconds: number;
+}
+
+export interface MissionDef {
+  id: string;
+  title: string;
+  category: 'main' | 'side';
+  districtId: DistrictId;
+  timeOfDay: TimeOfDay;
+  startWantedHeat: number;
+  rewardMomentum: number;
+  summary: string;
+  steps: MissionStepDef[];
+  survivalSeconds?: number;
+}
+
+export interface OpenWorldSave {
+  completedMissions: string[];
+  sideQuestsDone: number;
+  discoveredDistricts: DistrictId[];
+  activeTimeOfDay: TimeOfDay;
+  safehousePos: Vec2;
+  openWorldMomentum: number;
+  bestWantedEvaded: number;
 }
 
 export interface ChapterProgress {
@@ -79,6 +146,7 @@ export interface SaveData {
   lastChapterId: ChapterId;
   progress: Record<ChapterId, ChapterProgress>;
   unlockedEndings: EndingType[];
+  openWorld: OpenWorldSave;
   settings: {
     quality: QualityTier;
     sensitivity: number;
@@ -130,7 +198,7 @@ export interface HudPrompt {
   id: string;
   label: string;
   actionLabel: string;
-  kind: InteractableDef['kind'] | 'bicycle';
+  kind: InteractableDef['kind'] | 'bicycle' | 'van';
   progress: number;
   isRadical: boolean;
   cooldownLeft: number;
@@ -139,14 +207,35 @@ export interface HudPrompt {
 export interface MinimapEntity {
   x: number;
   z: number;
-  kind: 'player' | 'guard' | 'baton' | 'apc' | 'tank' | 'bicycle' | 'objective' | 'underpass' | 'jacket' | 'crowd' | 'gas' | 'camp';
+  kind:
+    | 'player'
+    | 'guard'
+    | 'baton'
+    | 'apc'
+    | 'tank'
+    | 'bicycle'
+    | 'van'
+    | 'objective'
+    | 'underpass'
+    | 'jacket'
+    | 'safehouse'
+    | 'clinic'
+    | 'crowd'
+    | 'gas'
+    | 'camp';
   yaw?: number;
   alerted?: boolean;
 }
 
 export interface HudSnapshot {
   mode: GameMode;
+  entryMode: GameEntryMode;
   chapter: ChapterDef;
+  districtName: string;
+  activeMissionTitle: string | null;
+  completedMissionCount: number;
+  totalMainMissions: number;
+  timeOfDay: TimeOfDay;
   hp: number;
   maxHp: number;
   stamina: number;
@@ -161,6 +250,7 @@ export interface HudSnapshot {
   survivalRemaining: number | null;
   isCrouching: boolean;
   isRidingBike: boolean;
+  vehicleKind: VehicleKind | null;
   isHiddenInCrowd: boolean;
   isInUnderpass: boolean;
   isCarryingSupply: boolean;

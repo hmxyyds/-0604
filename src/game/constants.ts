@@ -1,7 +1,7 @@
 import type { Aabb2D, InteractableDef, SafeZone } from '../types.ts';
 
 export const SAVE_STORAGE_KEY = 'changan_escape_save_v1';
-export const SAVE_VERSION = 1;
+export const SAVE_VERSION = 2;
 
 export const WORLD_BOUNDS = {
   minX: -74,
@@ -45,6 +45,18 @@ export const BIKE_CONSTANTS = {
   staminaDrainPerSec: 15,
   damageReduction: 0.55,
   wheelRadius: 0.34,
+} as const;
+
+export const VAN_CONSTANTS = {
+  radius: 1.05,
+  mountRadius: 3.2,
+  cruiseSpeed: 10.6,
+  sprintSpeed: 14.8,
+  carryMultiplier: 1.0,
+  tearGasMultiplier: 0.88,
+  staminaDrainPerSec: 10,
+  damageReduction: 0.35,
+  wheelRadius: 0.42,
 } as const;
 
 export const ENEMY_CONSTANTS = {
