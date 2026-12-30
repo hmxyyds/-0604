@@ -216,7 +216,7 @@ export class HudController {
       <div class="title-footer">
         <div>
           已解锁结局：${endingCount}/3 · 操控：WASD/左摇杆 · Shift 奔跑 · Space 翻越 · C 蹲下 · E 互动/上下车
-          <span style="opacity:0.65;margin-left:8px;">Bicycle by Poly by Google (CC BY 3.0, Poly Pizza)</span>
+          <span style="opacity:0.65;margin-left:8px;">Bicycle, Bus &amp; Bullhorn by Poly by Google (CC BY 3.0, Poly Pizza)</span>
         </div>
         <div class="footer-controls">
           <span>画质</span>

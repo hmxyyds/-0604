@@ -857,3 +857,37 @@ input[type="range"]::-webkit-slider-thumb {
     padding: 8px 10px;
   }
 }
+
+@media (orientation: portrait) and (max-width: 600px) {
+  .hud-top-left {
+    width: 152px;
+    padding: 7px 9px;
+  }
+  .hud-top-right {
+    gap: 5px;
+  }
+  .wanted-stars {
+    padding: 4px 6px;
+    gap: 2px;
+  }
+  .star {
+    font-size: 13px;
+  }
+  .minimap-wrap {
+    width: 90px;
+    height: 66px;
+  }
+  .hud-top-center {
+    top: max(124px, calc(env(safe-area-inset-top) + 116px));
+    max-width: calc(100vw - 24px);
+    width: calc(100vw - 24px);
+  }
+  .tutorial-card {
+    bottom: max(168px, calc(env(safe-area-inset-bottom) + 160px));
+    width: calc(100vw - 28px);
+    max-width: 380px;
+  }
+  .interact-prompt {
+    bottom: max(254px, calc(env(safe-area-inset-bottom) + 244px));
+  }
+}

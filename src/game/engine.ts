@@ -898,7 +898,7 @@ export class GameEngine {
         for (const w of activeBike.rig.fallbackWheels) {
           w.rotation.x = activeBike.wheelAngle;
         }
-        this.playerRig.group.position.set(this.playerX, 0.32, this.playerZ);
+        this.playerRig.group.position.set(this.playerX, 0, this.playerZ);
         this.playerRig.group.rotation.y = this.playerYaw;
       } else {
         this.playerRig.group.position.set(this.playerX, 0, this.playerZ);
@@ -915,6 +915,7 @@ export class GameEngine {
         ridingBike,
         this.activeHoldId !== null,
         this.vaultTimer > 0,
+        activeBike ? activeBike.wheelAngle : 0,
       );
     } else {
       animateHuman(this.playerRig, ridingBike ? this.playerSpeed * 0.65 : this.playerSpeed, effectiveCrouch, this.simTime);
@@ -1511,21 +1512,25 @@ export class GameEngine {
     const offsetY = Math.sin(this.camPitch);
     const offsetZ = Math.cos(this.camYaw) * Math.cos(this.camPitch);
 
-    // Pull camera inward smoothly if it would clip into a solid wall/building
-    for (let step = 0.25; step <= 1.0; step += 0.15) {
+    // Pull camera inward smoothly if it would clip into a solid wall/building, tank, APC, or central flagpole
+    for (let step = 0.22; step <= 1.0; step += 0.12) {
       const tx = focusX + offsetX * dist * step;
       const tz = focusZ + offsetZ * dist * step;
-      const blocked = STATIC_COLLIDERS.some(
+      const blockedWall = STATIC_COLLIDERS.some(
         (b) =>
           !b.tankOnly &&
           b.blocksSight &&
-          tx >= b.minX - 0.3 &&
-          tx <= b.maxX + 0.3 &&
-          tz >= b.minZ - 0.3 &&
-          tz <= b.maxZ + 0.3,
+          tx >= b.minX - 0.35 &&
+          tx <= b.maxX + 0.35 &&
+          tz >= b.minZ - 0.35 &&
+          tz <= b.maxZ + 0.35,
       );
-      if (blocked) {
-        dist = Math.max(2.6, dist * (step - 0.12));
+      const blockedVehicle =
+        this.tanks.some((tk) => distance2D(tx, tz, tk.x, tk.z) < 2.9) ||
+        this.apcs.some((a) => distance2D(tx, tz, a.x, a.z) < 2.5);
+      const blockedPole = distance2D(tx, tz, 0, -8.5) < 0.95;
+      if (blockedWall || blockedVehicle || blockedPole) {
+        dist = Math.max(2.6, dist * Math.max(0.24, step - 0.12));
         break;
       }
     }

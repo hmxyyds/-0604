@@ -6,9 +6,25 @@ export type ModelAssetKey =
   | 'baton_prop'
   | 'citizen'
   | 'citizen2'
+  | 'citizen_female'
+  | 'citizen_old'
   | 'apc'
   | 'tank'
-  | 'bicycle';
+  | 'bicycle'
+  | 'tree'
+  | 'tent'
+  | 'street_lamp'
+  | 'barricade'
+  | 'truck'
+  | 'bus'
+  | 'megaphone'
+  | 'banner'
+  | 'trash_bin'
+  | 'bench'
+  | 'traffic_cone'
+  | 'huabiao'
+  | 'subway_entrance'
+  | 'poster_wall';
 
 export interface LoadedGltfAsset {
   scene: THREE.Object3D;
@@ -21,12 +37,34 @@ export const MODEL_URLS: Record<ModelAssetKey, string> = {
   baton_prop: './models/baton.glb',
   citizen: './models/citizen.glb',
   citizen2: './models/citizen2.glb',
+  citizen_female: './models/citizen_female.glb',
+  citizen_old: './models/citizen_old.glb',
   apc: './models/apc.glb',
   tank: './models/tank.glb',
   bicycle: './models/bicycle.glb',
+  tree: './models/tree.glb',
+  tent: './models/tent.glb',
+  street_lamp: './models/street_lamp.glb',
+  barricade: './models/barricade.glb',
+  truck: './models/truck.glb',
+  bus: './models/bus.glb',
+  megaphone: './models/megaphone.glb',
+  banner: './models/banner.glb',
+  trash_bin: './models/trash_bin.glb',
+  bench: './models/bench.glb',
+  traffic_cone: './models/traffic_cone.glb',
+  huabiao: './models/huabiao.glb',
+  subway_entrance: './models/subway_entrance.glb',
+  poster_wall: './models/poster_wall.glb',
 };
 
-const SKINNED_KEYS = new Set<ModelAssetKey>(['student', 'guard', 'citizen', 'tank']);
+const SKINNED_KEYS = new Set<ModelAssetKey>([
+  'student',
+  'guard',
+  'citizen',
+  'citizen_female',
+  'tank',
+]);
 const cache = new Map<ModelAssetKey, Promise<LoadedGltfAsset | null>>();
 let loaderPromise: Promise<{
   loader: import('three/examples/jsm/loaders/GLTFLoader.js').GLTFLoader;
@@ -93,7 +131,6 @@ export async function loadGltfAsset(key: ModelAssetKey): Promise<LoadedGltfAsset
   return { scene: cloned, animations: base.animations };
 }
 
-/** Backwards-compatible helper returning only the cloned scene */
 export async function loadOptionalModel(key: ModelAssetKey): Promise<THREE.Object3D | null> {
   const res = await loadGltfAsset(key);
   return res ? res.scene : null;

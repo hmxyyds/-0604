@@ -1,0 +1,206 @@
+import * as THREE from 'three';
+import { INITIAL_BARRICADES, SAFE_ZONES } from './constants.ts';
+import { loadGltfAsset } from './assets.ts';
+
+export interface Batch2PropHandles {
+  extraPropsGroup: THREE.Group;
+  fallbackToHide: {
+    huabiao: THREE.Object3D[];
+    underpasses: THREE.Object3D[];
+    noticeBoards: THREE.Object3D[];
+    tents: THREE.Object3D[];
+    trees: THREE.Object3D[];
+    lampPoles: THREE.Object3D[];
+  };
+}
+
+/**
+ * Asynchronously enriches the district with all 14 Batch 2 static GLB models:
+ * huabiao, subway_entrance, poster_wall, tent, tree, barricade, street_lamp,
+ * banner, megaphone, bench, trash_bin, traffic_cone, bus, and truck.
+ */
+export async function loadBatch2WorldProps(
+  root: THREE.Group,
+  barricadeMeshes: Map<string, THREE.Object3D>,
+  treeCoords: Array<[number, number]>,
+  lampPositions: Array<[number, number]>,
+  fallback: Batch2PropHandles['fallbackToHide'],
+): Promise<THREE.Group> {
+  const extraPropsGroup = new THREE.Group();
+  root.add(extraPropsGroup);
+
+  // 1. Ceremonial Huabiao columns flanking north gatehouse
+  void loadGltfAsset('huabiao').then((sample) => {
+    if (!sample) return;
+    fallback.huabiao.forEach((o) => (o.visible = false));
+    [-13.5, 13.5].forEach(async (hx) => {
+      const a = await loadGltfAsset('huabiao');
+      if (!a) return;
+      a.scene.position.set(hx, 0, -32.5);
+      root.add(a.scene);
+    });
+  });
+
+  // 2. Subway / underpass entrances
+  void loadGltfAsset('subway_entrance').then((sample) => {
+    if (!sample) return;
+    fallback.underpasses.forEach((o) => (o.visible = false));
+    SAFE_ZONES.filter((z) => z.kind === 'underpass').forEach(async (zone) => {
+      const a = await loadGltfAsset('subway_entrance');
+      if (!a) return;
+      a.scene.position.set(zone.x, 0, zone.z);
+      root.add(a.scene);
+    });
+  });
+
+  // 3. Poster walls on north red wall
+  void loadGltfAsset('poster_wall').then((sample) => {
+    if (!sample) return;
+    fallback.noticeBoards.forEach((o) => (o.visible = false));
+    [-29, 29].forEach(async (bx) => {
+      const a = await loadGltfAsset('poster_wall');
+      if (!a) return;
+      a.scene.position.set(bx, 0, -35.85);
+      root.add(a.scene);
+    });
+  });
+
+  // 4. Student camp tents
+  void loadGltfAsset('tent').then((sample) => {
+    if (!sample) return;
+    fallback.tents.forEach((o) => (o.visible = false));
+    const specs: Array<[number, number, number]> = [
+      [-21.5, 11.9, 0.25],
+      [-19.1, 16.9, -0.35],
+    ];
+    specs.forEach(async ([tx, tz, ry]) => {
+      const a = await loadGltfAsset('tent');
+      if (!a) return;
+      a.scene.position.set(tx, 0, tz);
+      a.scene.rotation.y = ry;
+      a.scene.scale.setScalar(0.85);
+      root.add(a.scene);
+    });
+  });
+
+  // 5. Branching trees replacing green cones
+  void loadGltfAsset('tree').then((sample) => {
+    if (!sample) return;
+    fallback.trees.forEach((o) => (o.visible = false));
+    treeCoords.forEach(async ([x, z], i) => {
+      const a = await loadGltfAsset('tree');
+      if (!a) return;
+      a.scene.position.set(x, 0, z);
+      a.scene.rotation.y = (i * 1.7) % (Math.PI * 2);
+      const s = 0.92 + (i % 3) * 0.14;
+      a.scene.scale.set(s, s, s);
+      root.add(a.scene);
+    });
+  });
+
+  // 6. Roadblock barricades replacing boxy placeholders (kept inside barricadeMeshes so tanks crush them!)
+  void loadGltfAsset('barricade').then((sample) => {
+    if (!sample) return;
+    INITIAL_BARRICADES.forEach(async (bar) => {
+      const existing = barricadeMeshes.get(bar.id);
+      if (!existing) return;
+      const a = await loadGltfAsset('barricade');
+      if (!a) return;
+      const w = bar.maxX - bar.minX;
+      const d = bar.maxZ - bar.minZ;
+      const horizontal = w >= d;
+      const len = Math.max(w, d);
+      const count = Math.max(1, Math.round(len / 2.5));
+      const wrap = new THREE.Group();
+      wrap.position.set((bar.minX + bar.maxX) / 2, 0, (bar.minZ + bar.maxZ) / 2);
+      if (!horizontal) wrap.rotation.y = Math.PI / 2;
+
+      for (let i = 0; i < count; i++) {
+        const piece = i === 0 ? a.scene : a.scene.clone(true);
+        const offset = (i - (count - 1) / 2) * 2.45;
+        piece.position.set(offset, 0, 0);
+        wrap.add(piece);
+      }
+      wrap.visible = existing.visible;
+      existing.visible = false;
+      root.add(wrap);
+      barricadeMeshes.set(bar.id, wrap);
+    });
+  });
+
+  // 7. Real street lamps replacing plain poles
+  void loadGltfAsset('street_lamp').then((sample) => {
+    if (!sample) return;
+    fallback.lampPoles.forEach((o) => (o.visible = false));
+    lampPositions.forEach(async ([x, z], idx) => {
+      const a = await loadGltfAsset('street_lamp');
+      if (!a) return;
+      a.scene.position.set(x, 0, z);
+      // Scale slightly tall for avenue scale
+      a.scene.scale.set(1.3, 1.68, 1.3);
+      a.scene.rotation.y = z < -20 ? 0 : z < 0 ? Math.PI : x < 0 ? Math.PI / 2 : -Math.PI / 2;
+      if (idx >= 12) {
+        extraPropsGroup.add(a.scene);
+      } else {
+        root.add(a.scene);
+      }
+    });
+  });
+
+  // 8. Square storytelling props: banners & megaphone near monument speech steps & camp
+  const place = (
+    key: 'banner' | 'megaphone' | 'bench' | 'trash_bin' | 'traffic_cone' | 'bus' | 'truck',
+    placements: Array<{ x: number; y?: number; z: number; ry?: number; scale?: number }>,
+    intoExtra = true,
+  ) => {
+    const targetParent = intoExtra ? extraPropsGroup : root;
+    placements.forEach(async (p) => {
+      const a = await loadGltfAsset(key);
+      if (!a) return;
+      a.scene.position.set(p.x, p.y ?? 0, p.z);
+      if (p.ry) a.scene.rotation.y = p.ry;
+      if (p.scale) a.scene.scale.setScalar(p.scale);
+      targetParent.add(a.scene);
+    });
+  };
+
+  place('banner', [
+    { x: -16.8, z: 9.0, ry: 0.25 },
+    { x: 3.8, z: 9.4, ry: -0.3 },
+  ]);
+  place('megaphone', [
+    { x: 0.9, y: 0.36, z: 9.5, ry: -0.25, scale: 1.35 },
+  ]);
+  place('bench', [
+    { x: -29, z: 14, ry: Math.PI / 2 },
+    { x: -29, z: 22, ry: Math.PI / 2 },
+    { x: 29, z: 14, ry: -Math.PI / 2 },
+    { x: 29, z: 22, ry: -Math.PI / 2 },
+  ]);
+  place('trash_bin', [
+    { x: -34, z: -11 },
+    { x: 34, z: -11 },
+    { x: -24, z: 32 },
+    { x: 24, z: 32 },
+  ]);
+  place('traffic_cone', [
+    { x: -13.2, z: -15.1 },
+    { x: -4.8, z: -15.1 },
+    { x: 4.8, z: -15.1 },
+    { x: 13.2, z: -15.1 },
+    { x: -3.9, z: -12.3 },
+    { x: 3.9, z: -12.3 },
+    { x: -27.5, z: 31.0 },
+    { x: 27.5, z: 31.0 },
+  ]);
+
+  // 9. Atmospheric parked vehicles on far avenue staging curbs (clear of tank pursuit lanes!)
+  place('bus', [
+    { x: -58, z: -29.2, ry: Math.PI / 2 },
+  ]);
+  place('truck', [
+    { x: 58, z: -29.2, ry: -Math.PI / 2 },
+  ]);
+
+  return extraPropsGroup;
+}

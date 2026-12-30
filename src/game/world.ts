@@ -11,9 +11,12 @@ import type { ProceduralTextureSet } from './textures.ts';
 import {
   type CrowdGlbCluster,
   type PbrMaterialTarget,
+  type SkyboxPair,
+  loadEquirectSkyboxes,
   loadGlbCrowdClusters,
   upgradeMaterialsWithWebp,
 } from './pbrLoader.ts';
+import { type Batch2PropHandles, loadBatch2WorldProps } from './worldProps.ts';
 
 export interface WorldHandles {
   root: THREE.Group;
@@ -134,11 +137,23 @@ export function buildWorld(
   const root = new THREE.Group();
   scene.add(root);
 
-  // Sky dome gradient
+  const fallback: Batch2PropHandles['fallbackToHide'] = {
+    huabiao: [],
+    underpasses: [],
+    noticeBoards: [],
+    tents: [],
+    trees: [],
+    lampPoles: [],
+  };
+
+  // Sky dome gradient (fallback when equirectangular skybox is still loading or dusk)
   const sky = createSkyDome();
   scene.add(sky.mesh);
 
-  // Optional cached procedural PMREM environment map for metallic specular reflections
+  // Cached real skyboxes (Poly Haven CC0 dawn & night) + PMREM metallic reflections
+  let skyboxes: SkyboxPair = { dawn: null, night: null };
+  let lastTod: TimeOfDay = 'morning';
+  let lastBlackout = false;
   const pmrem = renderer ? new THREE.PMREMGenerator(renderer) : null;
   const envCache = new Map<string, THREE.Texture>();
   let envEnabled = true;
@@ -390,6 +405,7 @@ export function buildWorld(
         const cap = new THREE.Mesh(new THREE.SphereGeometry(0.58, 10, 8), marbleMat);
         cap.position.set(hx, 7.9, box.maxZ + 3.5);
         root.add(base, col, cap);
+        fallback.huabiao.push(base, col, cap);
       }
 
       // Upper pavilion hall with green-gold bracket frieze & tiered hipped roof eaves
@@ -537,6 +553,7 @@ export function buildWorld(
 
       tentGroup.add(groundSheet, canopy, opening, ridge, poleFront, poleBack);
       root.add(tentGroup);
+      fallback.tents.push(tentGroup);
     }
   }
 
@@ -585,6 +602,7 @@ export function buildWorld(
       signBack.position.set(0, 3.55, -2.02);
       portal.add(back, sideL, sideR, roof, pit, signFront, signBack);
       root.add(portal);
+      fallback.underpasses.push(portal);
     }
   }
 
@@ -641,6 +659,7 @@ export function buildWorld(
     const border = new THREE.Mesh(new THREE.BoxGeometry(5.7, 3.5, 0.14), marbleMat);
     border.position.set(bx, 2.2, -36.32);
     root.add(board, border);
+    fallback.noticeBoards.push(board, border);
   }
 
   // Classic Chang'an Ave streetlamps with warm radial glow halos
@@ -687,6 +706,7 @@ export function buildWorld(
     haloGroup.add(halo);
   });
   root.add(lampPoleInst, lampBulbInst, haloGroup);
+  fallback.lampPoles.push(lampPoleInst, lampBulbInst);
 
   const streetLights: THREE.PointLight[] = [];
   for (const [lx, lz] of [
@@ -735,6 +755,7 @@ export function buildWorld(
     foliageTop.setMatrixAt(i, dummy.matrix);
   });
   root.add(trunkInst, foliageLow, foliageTop);
+  fallback.trees.push(trunkInst, foliageLow, foliageTop);
 
   // Realistic paired crowd silhouettes (coat torsos + distinct rounded heads + contact shadows!)
   const crowdBaseTransforms: Array<{ x: number; z: number; rotY: number; scaleY: number; phase: number }> = [];
@@ -858,12 +879,15 @@ export function buildWorld(
     { material: redWallMat, baseName: 'red_wall', repeatX: 4, repeatY: 1, normalScale: 0.65 },
     { material: hutongMat, baseName: 'hutong_brick', repeatX: 3, repeatY: 1.5, normalScale: 0.85 },
     { material: goldTileMat, baseName: 'gold_tile', repeatX: 8, repeatY: 3, normalScale: 0.7 },
-    { material: marbleMat, baseName: 'marble', repeatX: 2, repeatY: 1, normalScale: 0.4, skipNormalOnLow: true },
+    { material: marbleMat, baseName: 'white_marble_pillar', repeatX: 2, repeatY: 1, normalScale: 0.45, skipNormalOnLow: true },
+    { material: graniteMat, baseName: 'granite_steps', repeatX: 2, repeatY: 2, normalScale: 0.4, skipNormalOnLow: true },
     { material: barricadeMat, baseName: 'concrete_barricade', repeatX: 1, repeatY: 1, normalScale: 0.65 },
-    { material: boardMat, baseName: 'poster_board', repeatX: 1, repeatY: 1, normalScale: 0.3 },
+    { material: boardMat, baseName: 'poster_paper_text', repeatX: 1, repeatY: 1, normalScale: 0.3 },
   ];
   let currentTier: QualityTier = 'medium';
   let glbCrowd: CrowdGlbCluster | null = null;
+  let extraPropsGroup: THREE.Group | null = null;
+
   upgradeMaterialsWithWebp(pbrTargets, true);
   void loadGlbCrowdClusters(crowdBaseTransforms, root, (cluster) => {
     glbCrowd = cluster;
@@ -873,6 +897,11 @@ export function buildWorld(
     crowdLegsInst.visible = !useGlbCrowd;
     crowdHeadsInst.visible = !useGlbCrowd;
     crowdHairInst.visible = !useGlbCrowd;
+  });
+
+  void loadBatch2WorldProps(root, barricadeMeshes, treeCoords, lampPositions, fallback).then((grp) => {
+    extraPropsGroup = grp;
+    extraPropsGroup.visible = currentTier !== 'low';
   });
 
   const updateCrowdSway = (time: number, dt = 0.016) => {
@@ -903,22 +932,50 @@ export function buildWorld(
   };
   updateCrowdSway(0, 0.016);
 
+  const applyEnvFromEquirect = (key: string, tex: THREE.Texture | null, topHex: number, horHex: number, botHex: number) => {
+    if (!pmrem || !envEnabled) {
+      scene.environment = null;
+      return;
+    }
+    const cached = envCache.get(key);
+    if (cached) {
+      scene.environment = cached;
+      return;
+    }
+    if (tex) {
+      const rt = pmrem.fromEquirectangular(tex);
+      envCache.set(key, rt.texture);
+      scene.environment = rt.texture;
+      return;
+    }
+    rebuildEnv(`fb-${key}`, topHex, horHex, botHex);
+  };
+
   const applyTimeOfDay = (tod: TimeOfDay, blackout: boolean) => {
+    lastTod = tod;
+    lastBlackout = blackout;
     if (tod === 'morning') {
-      sky.uniforms.uTopColor.value.setHex(0x4b77a8);
-      sky.uniforms.uHorizonColor.value.setHex(0xdfd3be);
-      sky.uniforms.uBottomColor.value.setHex(0x6e685c);
-      sky.uniforms.uSunDir.value.set(0.6, 0.36, 0.55);
-      sky.uniforms.uSunColor.value.setHex(0xfff1cc);
-      sky.uniforms.uSunGlow.value = 1.0;
-      scene.fog = new THREE.FogExp2(0xc8c0b2, 0.0068);
+      if (skyboxes.dawn) {
+        scene.background = skyboxes.dawn;
+        sky.mesh.visible = false;
+      } else {
+        scene.background = null;
+        sky.mesh.visible = true;
+        sky.uniforms.uTopColor.value.setHex(0x4b77a8);
+        sky.uniforms.uHorizonColor.value.setHex(0xdfd3be);
+        sky.uniforms.uBottomColor.value.setHex(0x6e685c);
+        sky.uniforms.uSunDir.value.set(0.6, 0.36, 0.55);
+        sky.uniforms.uSunColor.value.setHex(0xfff1cc);
+        sky.uniforms.uSunGlow.value = 1.0;
+      }
+      scene.fog = new THREE.FogExp2(0xc8c0b2, 0.0064);
       sunLight.color.setHex(0xfff1d6);
       sunLight.intensity = 1.75;
       sunLight.position.set(42, 58, 34);
       hemiLight.color.setHex(0xdde9f7);
       hemiLight.groundColor.setHex(0x5d564b);
-      hemiLight.intensity = 0.82;
-      fillLight.intensity = 0.38;
+      hemiLight.intensity = 0.85;
+      fillLight.intensity = 0.4;
       lampHeadMaterial.color.setHex(0x9ea09b);
       lampHaloMat.opacity = 0.0;
       monumentUplight.intensity = 0;
@@ -926,22 +983,24 @@ export function buildWorld(
       dustMat.color.setHex(0xede4d0);
       dustMat.opacity = 0.32;
       streetLights.forEach((l) => (l.intensity = 0));
-      rebuildEnv('morning', 0x5c89b8, 0xd8cbb6, 0x5c564a);
+      applyEnvFromEquirect('eq-morning', skyboxes.dawn, 0x5c89b8, 0xd8cbb6, 0x5c564a);
     } else if (tod === 'dusk') {
+      scene.background = null;
+      sky.mesh.visible = true;
       sky.uniforms.uTopColor.value.setHex(0x2d354c);
       sky.uniforms.uHorizonColor.value.setHex(0xd98c57);
       sky.uniforms.uBottomColor.value.setHex(0x3a3029);
       sky.uniforms.uSunDir.value.set(-0.85, 0.14, -0.35);
       sky.uniforms.uSunColor.value.setHex(0xffb870);
       sky.uniforms.uSunGlow.value = 1.25;
-      scene.fog = new THREE.FogExp2(0x82604c, 0.0096);
+      scene.fog = new THREE.FogExp2(0x82604c, 0.0094);
       sunLight.color.setHex(0xffb370);
-      sunLight.intensity = 1.4;
+      sunLight.intensity = 1.48;
       sunLight.position.set(-55, 22, -18);
       hemiLight.color.setHex(0xbe9a84);
-      hemiLight.groundColor.setHex(0x3a312b);
-      hemiLight.intensity = 0.66;
-      fillLight.intensity = 0.3;
+      hemiLight.groundColor.setHex(0x463a33);
+      hemiLight.intensity = 0.78;
+      fillLight.intensity = 0.36;
       lampHeadMaterial.color.setHex(blackout ? 0x262421 : 0xffd58f);
       lampHaloMat.opacity = blackout ? 0.0 : 0.62;
       monumentUplight.intensity = blackout ? 0 : 12;
@@ -951,22 +1010,30 @@ export function buildWorld(
       streetLights.forEach((l) => (l.intensity = blackout ? 0 : 14));
       rebuildEnv('dusk', 0x37415c, 0xcc8858, 0x38302a);
     } else {
-      const top = blackout ? 0x05070c : 0x0e1424;
-      const hor = blackout ? 0x10141c : 0x283044;
-      sky.uniforms.uTopColor.value.setHex(top);
-      sky.uniforms.uHorizonColor.value.setHex(hor);
-      sky.uniforms.uBottomColor.value.setHex(0x0c0e12);
-      sky.uniforms.uSunDir.value.set(0.32, 0.42, -0.78);
-      sky.uniforms.uSunColor.value.setHex(0xa8bce0);
-      sky.uniforms.uSunGlow.value = blackout ? 0.18 : 0.55;
-      scene.fog = new THREE.FogExp2(hor, blackout ? 0.017 : 0.011);
-      sunLight.color.setHex(0x8fa9cf);
-      sunLight.intensity = blackout ? 0.3 : 0.72;
+      const top = blackout ? 0x090d16 : 0x131b30;
+      const hor = blackout ? 0x151b28 : 0x313c57;
+      if (skyboxes.night && !blackout) {
+        scene.background = skyboxes.night;
+        sky.mesh.visible = false;
+      } else {
+        scene.background = null;
+        sky.mesh.visible = true;
+        sky.uniforms.uTopColor.value.setHex(top);
+        sky.uniforms.uHorizonColor.value.setHex(hor);
+        sky.uniforms.uBottomColor.value.setHex(0x0c0e12);
+        sky.uniforms.uSunDir.value.set(0.32, 0.42, -0.78);
+        sky.uniforms.uSunColor.value.setHex(0xa8bce0);
+        sky.uniforms.uSunGlow.value = blackout ? 0.25 : 0.62;
+      }
+      scene.fog = new THREE.FogExp2(hor, blackout ? 0.014 : 0.0096);
+      // Raised moonlight & hemisphere intensity + sky_night envMap so olive tanks never turn pitch-black
+      sunLight.color.setHex(0x9fb8e0);
+      sunLight.intensity = blackout ? 0.56 : 1.12;
       sunLight.position.set(25, 48, 22);
-      hemiLight.color.setHex(blackout ? 0x2a3548 : 0x526586);
-      hemiLight.groundColor.setHex(0x181b22);
-      hemiLight.intensity = blackout ? 0.36 : 0.6;
-      fillLight.intensity = blackout ? 0.16 : 0.34;
+      hemiLight.color.setHex(blackout ? 0x3b4a64 : 0x677ea4);
+      hemiLight.groundColor.setHex(0x282d38);
+      hemiLight.intensity = blackout ? 0.62 : 0.94;
+      fillLight.intensity = blackout ? 0.34 : 0.54;
       lampHeadMaterial.color.setHex(blackout ? 0x1e1f22 : 0xffe0a4);
       lampHaloMat.opacity = blackout ? 0.0 : 0.72;
       monumentUplight.intensity = blackout ? 0 : 18;
@@ -974,9 +1041,14 @@ export function buildWorld(
       dustMat.color.setHex(0xaab5c7);
       dustMat.opacity = blackout ? 0.18 : 0.28;
       streetLights.forEach((l) => (l.intensity = blackout ? 0 : 22));
-      rebuildEnv(blackout ? 'night-blackout' : 'night', top, hor, 0x161920);
+      applyEnvFromEquirect(blackout ? 'eq-night-blk' : 'eq-night', skyboxes.night, top, hor, 0x202530);
     }
   };
+
+  void loadEquirectSkyboxes().then((pair) => {
+    skyboxes = pair;
+    applyTimeOfDay(lastTod, lastBlackout);
+  });
 
   const applyQuality = (tier: QualityTier) => {
     currentTier = tier;
@@ -986,6 +1058,7 @@ export function buildWorld(
     sunLight.castShadow = enableShadows;
     dustPoints.visible = tier === 'high';
     haloGroup.visible = tier !== 'low';
+    if (extraPropsGroup) extraPropsGroup.visible = tier !== 'low';
     for (const t of pbrTargets) {
       if (t.loadedNormal && t.skipNormalOnLow) {
         t.material.normalMap = tier === 'low' ? null : t.loadedNormal;
@@ -1014,8 +1087,8 @@ export function buildWorld(
   const resetBarricades = () => {
     barricadeMeshes.forEach((obj) => {
       obj.visible = true;
-      obj.position.y = 0.575;
-      obj.rotation.set(0, 0, 0);
+      obj.position.y = obj instanceof THREE.Group ? 0 : 0.575;
+      obj.rotation.set(0, obj instanceof THREE.Group ? obj.rotation.y : 0, 0);
       obj.scale.set(1, 1, 1);
     });
   };

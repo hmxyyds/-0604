@@ -2,6 +2,28 @@ import * as THREE from 'three';
 import type { ArticulatedHuman, ApcRig, TankRig } from './models.ts';
 import { loadGltfAsset } from './assets.ts';
 
+export interface HumanBoneRefs {
+  body?: THREE.Bone;
+  hips?: THREE.Bone;
+  abdomen?: THREE.Bone;
+  torso?: THREE.Bone;
+  chest?: THREE.Bone;
+  neck?: THREE.Bone;
+  head?: THREE.Bone;
+  upperArmL?: THREE.Bone;
+  lowerArmL?: THREE.Bone;
+  wristL?: THREE.Bone;
+  upperArmR?: THREE.Bone;
+  lowerArmR?: THREE.Bone;
+  wristR?: THREE.Bone;
+  upperLegL?: THREE.Bone;
+  lowerLegL?: THREE.Bone;
+  upperLegR?: THREE.Bone;
+  lowerLegR?: THREE.Bone;
+  footL?: THREE.Bone;
+  footR?: THREE.Bone;
+}
+
 export interface GltfHumanController {
   mixer: THREE.AnimationMixer;
   actions: {
@@ -13,7 +35,13 @@ export interface GltfHumanController {
   };
   currentName: string;
   bodyMaterials: THREE.MeshStandardMaterial[];
-  root: THREE.Object3D;
+  /** Outer pivot facing -Z (matches game forward axis) */
+  root: THREE.Group;
+  /** Inner GLTF scene rotated PI so Quaternius +Z faces -Z */
+  modelScene: THREE.Object3D;
+  bones: HumanBoneRefs;
+  restPose: Map<THREE.Bone, { pos: THREE.Vector3; quat: THREE.Quaternion }>;
+  wasRiding: boolean;
 }
 
 export interface GltfTankController {
@@ -99,10 +127,10 @@ export function createBicycleRig(shadowTex?: THREE.CanvasTexture): BicycleRig {
     new THREE.BoxGeometry(0.38, 0.26, 0.34),
     new THREE.MeshStandardMaterial({ color: 0xc29359, roughness: 0.82 }),
   );
-  basketSupply.position.set(0, 0.88, 0.6);
+  basketSupply.position.set(0, 0.88, 0.62);
   basketSupply.visible = false;
   basketSupply.castShadow = true;
-  group.add(basketSupply);
+  visualRoot.add(basketSupply);
 
   return { group, visualRoot, basketSupply, fallbackWheels };
 }
@@ -114,21 +142,21 @@ export async function upgradeBicycleWithGlb(rig: BicycleRig): Promise<void> {
   rig.visualRoot.clear();
   rig.fallbackWheels.length = 0;
 
-  // Small procedural front headlamp & bell per ASSETS_CREDITS note
+  // Small procedural front headlamp & wire basket per ASSETS_CREDITS note (bike faces -Z)
   const lamp = new THREE.Mesh(
     new THREE.CylinderGeometry(0.04, 0.03, 0.07, 8),
     new THREE.MeshStandardMaterial({ color: 0xd9dde0, roughness: 0.25, metalness: 0.85 }),
   );
   lamp.rotation.x = Math.PI / 2;
-  lamp.position.set(0, 0.86, -0.58);
+  lamp.position.set(0, 0.88, -0.58);
 
   const wireBasket = new THREE.Mesh(
     new THREE.BoxGeometry(0.3, 0.22, 0.22),
     new THREE.MeshStandardMaterial({ color: 0x3a3d40, roughness: 0.5, metalness: 0.65, wireframe: true }),
   );
-  wireBasket.position.set(0, 0.9, -0.66);
+  wireBasket.position.set(0, 0.92, -0.66);
 
-  rig.visualRoot.add(asset.scene, lamp, wireBasket);
+  rig.visualRoot.add(asset.scene, lamp, wireBasket, rig.basketSupply);
 }
 
 function pickAction(
@@ -143,6 +171,28 @@ function pickAction(
   return undefined;
 }
 
+const BONE_MAP: Array<[keyof HumanBoneRefs, string]> = [
+  ['body', 'Body'],
+  ['hips', 'Hips'],
+  ['abdomen', 'Abdomen'],
+  ['torso', 'Torso'],
+  ['chest', 'Chest'],
+  ['neck', 'Neck'],
+  ['head', 'Head'],
+  ['upperArmL', 'UpperArmL'],
+  ['lowerArmL', 'LowerArmL'],
+  ['wristL', 'WristL'],
+  ['upperArmR', 'UpperArmR'],
+  ['lowerArmR', 'LowerArmR'],
+  ['wristR', 'WristR'],
+  ['upperLegL', 'UpperLegL'],
+  ['lowerLegL', 'LowerLegL'],
+  ['upperLegR', 'UpperLegR'],
+  ['lowerLegR', 'LowerLegR'],
+  ['footL', 'FootL'],
+  ['footR', 'FootR'],
+];
+
 /** Replaces a procedural human rig visually with student.glb / guard.glb (+ baton.glb for baton role) */
 export async function upgradeHumanWithGlb(
   rig: ArticulatedHuman,
@@ -151,6 +201,12 @@ export async function upgradeHumanWithGlb(
   const key = role === 'student' ? 'student' : 'guard';
   const asset = await loadGltfAsset(key);
   if (!asset) return null;
+
+  // Quaternius student.glb & guard.glb face +Z (eyes/visor at +Z, backpack at -Z);
+  // wrap in a pivot facing game-forward -Z.
+  const pivot = new THREE.Group();
+  asset.scene.rotation.y = Math.PI;
+  pivot.add(asset.scene);
 
   // Attach real baton.glb to right hand bone if baton officer
   if (role === 'baton') {
@@ -167,30 +223,15 @@ export async function upgradeHumanWithGlb(
         batonAsset.scene.rotation.set(Math.PI / 2, 0, 0);
         (handBone as THREE.Object3D).add(batonAsset.scene);
       } else {
-        batonAsset.scene.position.set(0.32, 0.95, -0.2);
+        batonAsset.scene.position.set(-0.32, 0.95, 0.2);
         batonAsset.scene.rotation.x = Math.PI / 3;
         asset.scene.add(batonAsset.scene);
       }
     }
   }
 
-  // Collect torso/jacket materials so citizen-jacket disguise swap tints the student GLB cleanly!
+  // Collect torso/jacket materials so citizen-jacket disguise swap tints the student GLB cleanly
   const bodyMaterials: THREE.MeshStandardMaterial[] = [];
-  asset.scene.traverse((obj) => {
-    if ((obj as THREE.Mesh).isMesh) {
-      const m = obj as THREE.Mesh;
-      const mats = Array.isArray(m.material) ? m.material : [m.material];
-      if (/body|shirt|jacket|swat|torso/i.test(m.name)) {
-        mats.forEach((mat) => {
-          if (mat instanceof THREE.MeshStandardMaterial) {
-            bodyMaterials.push(mat);
-          }
-        });
-      }
-    }
-  });
-
-  // Ensure student materials are unique instances so disguise tint never mutates cached clones
   if (role === 'student') {
     asset.scene.traverse((obj) => {
       if ((obj as THREE.Mesh).isMesh && /body/i.test(obj.name)) {
@@ -200,14 +241,18 @@ export async function upgradeHumanWithGlb(
         } else {
           mesh.material = mesh.material.clone();
         }
-      }
-    });
-    bodyMaterials.length = 0;
-    asset.scene.traverse((obj) => {
-      if ((obj as THREE.Mesh).isMesh && /body/i.test(obj.name)) {
-        const mesh = obj as THREE.Mesh;
         const list = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
         list.forEach((mat) => {
+          if (mat instanceof THREE.MeshStandardMaterial) bodyMaterials.push(mat);
+        });
+      }
+    });
+  } else {
+    asset.scene.traverse((obj) => {
+      if ((obj as THREE.Mesh).isMesh && /body|shirt|jacket|swat|torso/i.test(obj.name)) {
+        const m = obj as THREE.Mesh;
+        const mats = Array.isArray(m.material) ? m.material : [m.material];
+        mats.forEach((mat) => {
           if (mat instanceof THREE.MeshStandardMaterial) bodyMaterials.push(mat);
         });
       }
@@ -223,17 +268,235 @@ export async function upgradeHumanWithGlb(
     roll: pickAction(mixer, asset.animations, [/roll/i]),
   };
   actions.idle?.play();
+  mixer.update(0.01);
+
+  const bones: HumanBoneRefs = {};
+  const restPose = new Map<THREE.Bone, { pos: THREE.Vector3; quat: THREE.Quaternion }>();
+  asset.scene.traverse((obj) => {
+    if ((obj as THREE.Bone).isBone) {
+      const b = obj as THREE.Bone;
+      restPose.set(b, { pos: b.position.clone(), quat: b.quaternion.clone() });
+      for (const [k, name] of BONE_MAP) {
+        if (b.name === name) bones[k] = b;
+      }
+    }
+  });
 
   rig.body.visible = false;
-  rig.group.add(asset.scene);
+  rig.group.add(pivot);
 
   return {
     mixer,
     actions,
     currentName: 'idle',
     bodyMaterials,
-    root: asset.scene,
+    root: pivot,
+    modelScene: asset.scene,
+    bones,
+    restPose,
+    wasRiding: false,
   };
+}
+
+// Reusable scratch vectors/quaternions for zero-GC cycling IK solver
+const _vA = new THREE.Vector3();
+const _vB = new THREE.Vector3();
+const _vC = new THREE.Vector3();
+const _vDir = new THREE.Vector3();
+const _vBend = new THREE.Vector3();
+const _vKnee = new THREE.Vector3();
+const _vCurY = new THREE.Vector3();
+const _qBone = new THREE.Quaternion();
+const _qParent = new THREE.Quaternion();
+const _qDelta = new THREE.Quaternion();
+const _qNew = new THREE.Quaternion();
+const _upY = new THREE.Vector3(0, 1, 0);
+const _xAxis = new THREE.Vector3(1, 0, 0);
+const _invPivot = new THREE.Matrix4();
+const _pivotMat = new THREE.Matrix4();
+const _pivotQuat = new THREE.Quaternion();
+const _invPivotQuat = new THREE.Quaternion();
+
+function aimBonePivotDir(bone: THREE.Bone, targetWorldDir: THREE.Vector3): void {
+  bone.updateWorldMatrix(true, false);
+  bone.getWorldQuaternion(_qBone);
+  _vCurY.copy(_upY).applyQuaternion(_qBone).normalize();
+  _vDir.copy(targetWorldDir).normalize();
+  _qDelta.setFromUnitVectors(_vCurY, _vDir);
+  _qNew.copy(_qDelta).multiply(_qBone);
+  bone.parent!.getWorldQuaternion(_qParent);
+  bone.quaternion.copy(_qParent.invert().multiply(_qNew));
+  bone.updateMatrixWorld(true);
+}
+
+function solveTwoBoneChain(
+  pivot: THREE.Object3D,
+  upper: THREE.Bone,
+  lower: THREE.Bone,
+  endPosPivot: THREE.Vector3,
+  polePivot: THREE.Vector3,
+  l1: number,
+  l2: number,
+  outJointPivot?: THREE.Vector3,
+): THREE.Vector3 {
+  pivot.updateMatrixWorld(true);
+  _pivotMat.copy(pivot.matrixWorld);
+  _invPivot.copy(_pivotMat).invert();
+  pivot.getWorldQuaternion(_pivotQuat);
+  _invPivotQuat.copy(_pivotQuat).invert();
+
+  upper.getWorldPosition(_vA).applyMatrix4(_invPivot);
+  _vC.copy(endPosPivot);
+
+  _vDir.subVectors(_vC, _vA);
+  const rawDist = _vDir.length();
+  const maxReach = (l1 + l2) * 0.992;
+  const dist = Math.max(0.06, Math.min(rawDist, maxReach));
+  _vDir.divideScalar(rawDist || 1);
+
+  const cosA = THREE.MathUtils.clamp((l1 * l1 + dist * dist - l2 * l2) / (2 * l1 * dist), -1, 1);
+  const sinA = Math.sqrt(Math.max(0, 1 - cosA * cosA));
+
+  // Project pole vector perpendicular to target ray
+  _vBend.copy(polePivot).addScaledVector(_vDir, -polePivot.dot(_vDir));
+  if (_vBend.lengthSq() < 1e-5) _vBend.set(0, 0, -1);
+  _vBend.normalize();
+
+  _vKnee.copy(_vA).addScaledVector(_vDir, l1 * cosA).addScaledVector(_vBend, l1 * sinA);
+  if (outJointPivot) outJointPivot.copy(_vKnee);
+
+  // Aim upper bone (A -> Knee) in world space
+  _vB.subVectors(_vKnee, _vA).applyQuaternion(_pivotQuat);
+  aimBonePivotDir(upper, _vB);
+
+  // Recompute actual lower origin and aim lower bone (Knee -> Target) in world space
+  lower.getWorldPosition(_vB).applyMatrix4(_invPivot);
+  _vB.subVectors(_vC, _vB).applyQuaternion(_pivotQuat);
+  aimBonePivotDir(lower, _vB);
+
+  // Return solved world position of end target for foot attachment
+  return _vC.clone().applyMatrix4(_pivotMat);
+}
+
+function applyBikeRidingPose(ctrl: GltfHumanController, wheelAngle: number, speed: number): void {
+  const { bones, restPose, root } = ctrl;
+  if (!bones.body || !bones.upperLegL || !bones.lowerLegL || !bones.upperLegR || !bones.lowerLegR) {
+    return;
+  }
+
+  // Restore clean neutral base before solving IK so rotations never accumulate drift
+  restPose.forEach((entry, bone) => {
+    bone.position.copy(entry.pos);
+    bone.quaternion.copy(entry.quat);
+  });
+
+  // Ensure pivot sits cleanly at bicycle origin (saddle ~ [0, 1.03, +0.27], grips ~ [+-0.28, 1.11, -0.39])
+  root.position.set(0, 0, 0);
+  root.scale.set(1, 1, 1);
+  root.rotation.set(0, 0, 0);
+  root.updateMatrixWorld(true);
+
+  const pedaling = speed > 0.35;
+  const pedalPhase = -wheelAngle * 1.18;
+  const sway = pedaling ? Math.sin(pedalPhase) * Math.min(0.055, speed * 0.005) : 0;
+
+  // Seat Body directly on bicycle.glb saddle with subtle weight shift when pedaling
+  const bodyWorldTarget = new THREE.Vector3(sway * 0.16, 0.96, 0.25).applyMatrix4(root.matrixWorld);
+  bones.body.position.copy(bones.body.parent!.worldToLocal(bodyWorldTarget));
+  // Zero Idle_Neutral sideways twist so shoulders align symmetrically across the handlebars
+  bones.body.quaternion.identity();
+  bones.hips?.quaternion.identity();
+  bones.abdomen?.quaternion.identity();
+  bones.torso?.quaternion.identity();
+  bones.chest?.quaternion.identity();
+  bones.neck?.quaternion.identity();
+  bones.head?.quaternion.identity();
+  root.updateMatrixWorld(true);
+
+  const rotateBoneWorld = (bone: THREE.Bone | undefined, worldAxis: THREE.Vector3, angle: number) => {
+    if (!bone) return;
+    bone.updateWorldMatrix(true, false);
+    bone.getWorldQuaternion(_qBone);
+    _qDelta.setFromAxisAngle(_vDir.copy(worldAxis).normalize(), angle);
+    _qNew.copy(_qDelta).multiply(_qBone);
+    bone.parent!.getWorldQuaternion(_qParent);
+    bone.quaternion.copy(_qParent.invert().multiply(_qNew));
+    bone.updateMatrixWorld(true);
+  };
+
+  root.getWorldQuaternion(_pivotQuat);
+  const worldX = _xAxis.clone().applyQuaternion(_pivotQuat);
+  const worldY = _upY.clone().applyQuaternion(_pivotQuat);
+
+  // Forward-leaning cycling posture in spine (negative around +X pitches +Y forward toward -Z)
+  rotateBoneWorld(bones.hips, worldX, -0.14);
+  rotateBoneWorld(bones.abdomen, worldX, -0.26);
+  if (sway !== 0) rotateBoneWorld(bones.abdomen, worldY, -sway * 0.5);
+  rotateBoneWorld(bones.torso, worldX, -0.28);
+  rotateBoneWorld(bones.chest, worldX, -0.26);
+  if (sway !== 0) rotateBoneWorld(bones.chest, worldY, sway * 0.6);
+  // Lift neck/head back up so student looks straight ahead down the street
+  rotateBoneWorld(bones.neck, worldX, 0.36);
+  rotateBoneWorld(bones.head, worldX, 0.42);
+
+  // Solve arms reaching directly to left (-X) and right (+X) bicycle handlebar grips
+  const gripL = new THREE.Vector3(-0.27, 1.11, -0.37);
+  const gripR = new THREE.Vector3(0.27, 1.11, -0.37);
+  if (bones.upperArmL && bones.lowerArmL) {
+    solveTwoBoneChain(root, bones.upperArmL, bones.lowerArmL, gripL, new THREE.Vector3(-0.85, -0.5, 0.4), 0.174, 0.225);
+  }
+  if (bones.upperArmR && bones.lowerArmR) {
+    solveTwoBoneChain(root, bones.upperArmR, bones.lowerArmR, gripR, new THREE.Vector3(0.85, -0.5, 0.4), 0.174, 0.225);
+  }
+
+  // Solve legs pedaling in opposite 180° circular orbits around crank [0, 0.31, 0.02]
+  const crankY = 0.31;
+  const crankZ = 0.02;
+  const crankR = 0.145;
+  const angleL = pedaling ? pedalPhase : 0.45;
+  const angleR = angleL + Math.PI;
+
+  const footTargetL = new THREE.Vector3(
+    -0.145,
+    crankY + Math.sin(angleL) * crankR,
+    crankZ + Math.cos(angleL) * crankR,
+  );
+  const footTargetR = new THREE.Vector3(
+    0.145,
+    crankY + Math.sin(angleR) * crankR,
+    crankZ + Math.cos(angleR) * crankR,
+  );
+  // Slight knee flare outward so knees clear the bicycle top tube cleanly
+  const footWorldL = solveTwoBoneChain(
+    root,
+    bones.upperLegL,
+    bones.lowerLegL,
+    footTargetL,
+    new THREE.Vector3(-0.18, 0.22, -1),
+    0.415,
+    0.49,
+  );
+  const footWorldR = solveTwoBoneChain(
+    root,
+    bones.upperLegR,
+    bones.lowerLegR,
+    footTargetR,
+    new THREE.Vector3(0.18, 0.22, -1),
+    0.415,
+    0.49,
+  );
+
+  // Place detached IK foot bones directly on the pedals and level them forward (-Z)
+  root.getWorldQuaternion(_pivotQuat);
+  const footFwdWorld = new THREE.Vector3(0, -0.06, -1).applyQuaternion(_pivotQuat);
+  if (bones.footL) {
+    bones.footL.position.copy(bones.footL.parent!.worldToLocal(footWorldL));
+    aimBonePivotDir(bones.footL, footFwdWorld);
+  }
+  if (bones.footR) {
+    bones.footR.position.copy(bones.footR.parent!.worldToLocal(footWorldR));
+    aimBonePivotDir(bones.footR, footFwdWorld);
+  }
 }
 
 export function stepGltfHuman(
@@ -244,14 +507,30 @@ export function stepGltfHuman(
   ridingBike: boolean,
   interacting: boolean,
   vaulting: boolean,
+  bikeWheelAngle = 0,
 ): void {
+  if (ridingBike) {
+    ctrl.wasRiding = true;
+    applyBikeRidingPose(ctrl, bikeWheelAngle, speed);
+    return;
+  }
+
+  // Restore rest bone positions once when dismounting the bicycle
+  if (ctrl.wasRiding) {
+    ctrl.wasRiding = false;
+    ctrl.restPose.forEach((entry, bone) => {
+      bone.position.copy(entry.pos);
+      bone.quaternion.copy(entry.quat);
+    });
+    const cur = ctrl.actions[ctrl.currentName as keyof GltfHumanController['actions']];
+    cur?.reset().play();
+  }
+
   let targetKey: keyof GltfHumanController['actions'] = 'idle';
   if (vaulting && ctrl.actions.roll) {
     targetKey = 'roll';
   } else if (interacting && ctrl.actions.interact) {
     targetKey = 'interact';
-  } else if (ridingBike) {
-    targetKey = 'idle';
   } else if (speed > 6.2 && ctrl.actions.run) {
     targetKey = 'run';
   } else if (speed > 0.35 && ctrl.actions.walk) {
@@ -269,34 +548,66 @@ export function stepGltfHuman(
   }
 
   // Simulate crouch compression cleanly since Quaternius Adventurer/SWAT lacks a Crouch clip
-  const targetY = ridingBike ? 0.34 : crouching ? -0.22 : 0;
-  const targetScaleY = crouching && !ridingBike ? 0.8 : 1.0;
+  // Negative rotation.x pitches the pivot forward toward -Z!
+  const targetY = crouching ? -0.22 : 0;
+  const targetScaleY = crouching ? 0.8 : 1.0;
+  const targetPitch = crouching ? -0.18 : 0;
   ctrl.root.position.y += (targetY - ctrl.root.position.y) * Math.min(1, dt * 12);
   ctrl.root.scale.y += (targetScaleY - ctrl.root.scale.y) * Math.min(1, dt * 12);
-  ctrl.root.rotation.x += ((ridingBike ? 0.24 : crouching ? 0.16 : 0) - ctrl.root.rotation.x) * Math.min(1, dt * 12);
+  ctrl.root.rotation.x += (targetPitch - ctrl.root.rotation.x) * Math.min(1, dt * 12);
 
-  ctrl.mixer.update(dt * (targetKey === 'walk' ? Math.max(0.7, speed / 4.2) : targetKey === 'run' ? Math.max(0.85, speed / 7.8) : 1.0));
+  ctrl.mixer.update(
+    dt * (targetKey === 'walk' ? Math.max(0.7, speed / 4.2) : targetKey === 'run' ? Math.max(0.85, speed / 7.8) : 1.0),
+  );
 }
 
-/** Upgrades procedural tank rig with tank.glb (non-uniform realistic proportion fix + independent Tank_Turret) */
+/** Upgrades procedural tank rig with tank.glb (true width/height scaling + unified Y-up turret+gun pivot) */
 export async function upgradeTankWithGlb(rig: TankRig): Promise<GltfTankController | null> {
   const asset = await loadGltfAsset('tank');
   if (!asset) return null;
 
-  // Apply realistic non-uniform proportion fix recommended in ASSETS_CREDITS.md
-  const norm = asset.scene.getObjectByName('Normalize');
-  if (norm) {
-    norm.scale.multiply(new THREE.Vector3(0.75, 0.85, 1.0));
-  } else {
-    asset.scene.scale.multiply(new THREE.Vector3(0.75, 0.85, 1.0));
-  }
+  // Wrap in a world-aligned scale group because internal Normalize node is rotated -90° around Y!
+  const scaleWrap = new THREE.Group();
+  scaleWrap.scale.set(0.78, 0.86, 1.0);
+  scaleWrap.add(asset.scene);
 
-  let turretNode: THREE.Object3D | null = null;
+  // Lighten very dark olive/wheel materials slightly so night/dusk tanks stay legible (never pure black silhouettes)
   asset.scene.traverse((obj) => {
-    if (!turretNode && /tank_turret/i.test(obj.name)) {
-      turretNode = obj;
+    if ((obj as THREE.Mesh).isMesh) {
+      const m = (obj as THREE.Mesh).material;
+      if (m instanceof THREE.MeshStandardMaterial) {
+        if (/wheels/i.test(m.name)) {
+          m.color.setHex(0x45483a);
+          m.roughness = 0.72;
+          m.metalness = 0.25;
+        } else if (/main_details/i.test(m.name)) {
+          m.color.setHex(0x5b5f4a);
+          m.roughness = 0.65;
+          m.metalness = 0.28;
+        } else {
+          m.roughness = Math.max(m.roughness, 0.52);
+          m.metalness = Math.min(m.metalness, 0.32);
+        }
+      }
     }
   });
+
+  // Collect Tank_Turret and Tank_Gun and attach both to a clean Y-up turretPivot
+  // (Tank_Turret itself has local X=-PI/2, so directly setting rotation.y pitched it sideways!)
+  let rawTurret: THREE.Object3D | null = null;
+  let rawGun: THREE.Object3D | null = null;
+  asset.scene.traverse((obj) => {
+    if (!rawTurret && obj.name === 'Tank_Turret') rawTurret = obj;
+    if (!rawGun && obj.name === 'Tank_Gun') rawGun = obj;
+  });
+
+  scaleWrap.updateMatrixWorld(true);
+  const turretPivot = new THREE.Group();
+  turretPivot.position.set(0, 0, -0.05);
+  rig.group.add(scaleWrap);
+  rig.group.add(turretPivot);
+  if (rawTurret) turretPivot.attach(rawTurret);
+  if (rawGun) turretPivot.attach(rawGun);
 
   let mixer: THREE.AnimationMixer | null = null;
   let trackAction: THREE.AnimationAction | null = null;
@@ -308,7 +619,12 @@ export async function upgradeTankWithGlb(rig: TankRig): Promise<GltfTankControll
 
   // Hide procedural hull/turret children while keeping contact shadow & searchlight cone!
   rig.group.children.forEach((child) => {
-    if (child !== rig.turret && !(child instanceof THREE.Mesh && child.rotation.x === -Math.PI / 2)) {
+    if (
+      child !== rig.turret &&
+      child !== scaleWrap &&
+      child !== turretPivot &&
+      !(child instanceof THREE.Mesh && child.rotation.x === -Math.PI / 2)
+    ) {
       child.visible = false;
     }
   });
@@ -317,11 +633,10 @@ export async function upgradeTankWithGlb(rig: TankRig): Promise<GltfTankControll
       child.visible = false;
     }
   });
-  rig.searchlightCone.position.set(0.35, 0.52, -0.95);
-  rig.searchlightSpot.position.set(0.35, 0.52, -1.02);
-  rig.group.add(asset.scene);
+  rig.searchlightCone.position.set(0.32, 0.62, -1.05);
+  rig.searchlightSpot.position.set(0.32, 0.62, -1.1);
 
-  return { mixer, turretNode, trackAction };
+  return { mixer, turretNode: turretPivot, trackAction };
 }
 
 /** Upgrades procedural APC rig with apc.glb and collects wheel nodes for spinning */
@@ -333,6 +648,12 @@ export async function upgradeApcWithGlb(rig: ApcRig): Promise<GltfApcController 
   asset.scene.traverse((obj) => {
     if (/^wheel_[lr][1-3]$/i.test(obj.name)) {
       wheels.push(obj);
+    }
+    if ((obj as THREE.Mesh).isMesh) {
+      const m = (obj as THREE.Mesh).material;
+      if (m instanceof THREE.MeshStandardMaterial && /tire/i.test(m.name)) {
+        m.color.setHex(0x3a3c39);
+      }
     }
   });
 

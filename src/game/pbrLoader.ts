@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { loadGltfAsset } from './assets.ts';
+import { type ModelAssetKey, loadGltfAsset } from './assets.ts';
 
 export interface PbrMaterialTarget {
   material: THREE.MeshStandardMaterial;
@@ -37,11 +37,6 @@ function loadOne(
   });
 }
 
-/**
- * Asynchronously replaces procedural Canvas PBR maps with real 1024px WebP maps
- * from public/textures/. Safe fallback: if any file fails to load, the existing
- * procedural texture stays untouched.
- */
 export function upgradeMaterialsWithWebp(
   targets: PbrMaterialTarget[],
   useNormals: boolean,
@@ -69,45 +64,74 @@ export function upgradeMaterialsWithWebp(
   }
 }
 
+export interface SkyboxPair {
+  dawn: THREE.Texture | null;
+  night: THREE.Texture | null;
+}
+
+/** Loads Poly Haven CC0 equirectangular dawn/night skyboxes for sky dome & PMREM metallic reflections */
+export async function loadEquirectSkyboxes(): Promise<SkyboxPair> {
+  const loadSky = (url: string) =>
+    new Promise<THREE.Texture | null>((resolve) => {
+      texLoader.load(
+        url,
+        (tex) => {
+          tex.mapping = THREE.EquirectangularReflectionMapping;
+          tex.colorSpace = THREE.SRGBColorSpace;
+          tex.needsUpdate = true;
+          resolve(tex);
+        },
+        undefined,
+        () => resolve(null),
+      );
+    });
+
+  const [dawn, night] = await Promise.all([
+    loadSky('./textures/sky_dawn.webp'),
+    loadSky('./textures/sky_night.webp'),
+  ]);
+  return { dawn, night };
+}
+
 export interface CrowdGlbCluster {
   root: THREE.Group;
   mixers: THREE.AnimationMixer[];
 }
 
 /**
- * Asynchronously upgrades the 4 crowd safe clusters with real CC0 citizen.glb
- * (animated idle/clapping) and citizen2.glb (static white shirt / black pants).
+ * Upgrades the 4 plaza crowd clusters with animated citizen models (citizen & citizen_female),
+ * avoiding static T-pose citizen2/citizen_old mannequins.
  */
 export async function loadGlbCrowdClusters(
   transforms: Array<{ x: number; z: number; rotY: number; scaleY: number; phase: number }>,
   parent: THREE.Object3D,
   onReady: (cluster: CrowdGlbCluster) => void,
 ): Promise<void> {
-  const [c1Sample, c2Sample] = await Promise.all([
-    loadGltfAsset('citizen'),
-    loadGltfAsset('citizen2'),
-  ]);
-  if (!c1Sample && !c2Sample) return;
+  const keys: ModelAssetKey[] = ['citizen', 'citizen_female'];
+  const samples = await Promise.all(keys.map((k) => loadGltfAsset(k)));
+  const availableKeys = keys.filter((_, i) => samples[i] !== null);
+  if (availableKeys.length === 0) return;
 
   const group = new THREE.Group();
   const mixers: THREE.AnimationMixer[] = [];
-  // Spawn a balanced visual mix (~5 per cluster = 20 total) so mobile stays fast
-  const chosen = transforms.filter((_, i) => i % 2 === 0 || i < 4);
+  // Keep 24 diverse animated citizens across the 4 plaza clusters
+  const chosen = transforms.filter((_, i) => i % 3 !== 2);
 
   for (let i = 0; i < chosen.length; i++) {
     const tr = chosen[i];
-    const useFirst = i % 2 === 0 ? Boolean(c1Sample) : !c2Sample;
-    const asset = await loadGltfAsset(useFirst ? 'citizen' : 'citizen2');
+    const key = availableKeys[i % availableKeys.length];
+    const asset = await loadGltfAsset(key);
     if (!asset) continue;
 
     asset.scene.position.set(tr.x, 0, tr.z);
     asset.scene.rotation.y = tr.rotY;
     asset.scene.scale.setScalar(tr.scaleY);
 
-    if (useFirst && asset.animations.length > 0) {
+    if (asset.animations.length > 0) {
       const mixer = new THREE.AnimationMixer(asset.scene);
+      const preferClap = i % 5 === 0;
       const clip =
-        asset.animations.find((c) => (i % 6 === 0 ? /clapping/i : /idle|standing/i).test(c.name)) ??
+        asset.animations.find((c) => (preferClap ? /clapping/i : /idle|standing/i).test(c.name)) ??
         asset.animations[0];
       const act = mixer.clipAction(clip);
       act.time = (tr.phase * 0.7) % Math.max(0.5, clip.duration);
