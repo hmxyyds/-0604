@@ -99,6 +99,8 @@ import {
 } from './physics.ts';
 import {
   clearSave,
+  hasExistingProgress,
+  hasOpenWorldProgress,
   loadSave,
   recordChapterOutcome,
   saveGame,
@@ -405,7 +407,7 @@ export class GameEngine {
     saveGame(this.saveData);
     this.loadChapterScene(def, 'playing');
     this.world.startCinemaStreaming();
-    this.showBanner(`${def.title} — ${def.subtitle}`, 3.8);
+    this.showBanner(def.title, 2.2);
     this.pushHud(true);
   }
 
@@ -416,8 +418,45 @@ export class GameEngine {
     this.world.setOpenWorldMode(true);
     this.loadOpenWorldScene();
     this.world.startCinemaStreaming();
-    this.showBanner('开放世界 · 自由漫游（靠近光柱接取任务 / 安全屋休整存档）', 4.0);
+    this.showBanner('中心广场', 1.8);
     this.pushHud(true);
+  }
+
+  public openPrologue(resetFirst = false): void {
+    this.sound.unlock();
+    if (resetFirst) {
+      this.saveData = clearSave();
+      this.input.setSensitivity(this.saveData.settings.sensitivity);
+      this.sound.setMuted(this.saveData.settings.muted);
+      this.sound.setVolumes(this.saveData.settings.sfxVolume, this.saveData.settings.ambienceVolume);
+      this.haptics.setEnabled(this.saveData.settings.haptics);
+      this.followCam.setMode(this.saveData.settings.cameraMode, this.playerYaw);
+      this.applyQuality('high');
+    }
+    this.mode = 'prologue';
+    this.input.setActive(false);
+    this.sound.updateTankRumble(null, false);
+    // Start buffering hero + cinema packs immediately while the player reads the prologue
+    void preloadHeroModels();
+    this.world.startCinemaStreaming();
+    this.pushHud(true);
+  }
+
+  public enterGameFromPrologue(): void {
+    this.startOpenWorld();
+  }
+
+  public continueFromSave(): void {
+    this.sound.unlock();
+    if (!hasExistingProgress(this.saveData)) {
+      this.openPrologue(false);
+      return;
+    }
+    if (hasOpenWorldProgress(this.saveData)) {
+      this.startOpenWorld();
+    } else {
+      this.startChapter(this.saveData.lastChapterId);
+    }
   }
 
   public cycleOpenWorldTimeOfDay(): TimeOfDay {
@@ -1163,7 +1202,7 @@ export class GameEngine {
     }
 
     let shouldRender = this.mode !== 'paused';
-    if (this.mode === 'title') {
+    if (this.mode === 'title' || this.mode === 'prologue') {
       this.simTime += dt;
       this.fpvRig.update({
         visible: false,
@@ -1178,7 +1217,7 @@ export class GameEngine {
         dt,
       });
       const ap = getAssetLoadProgress();
-      const titleIntervalMs = ap.total > 0 && ap.loaded < ap.total ? 220 : 40;
+      const titleIntervalMs = ap.total > 0 && ap.loaded < ap.total ? 220 : 50;
       if (this.lastTitleRenderMs >= 0 && nowMs - this.lastTitleRenderMs < titleIntervalMs) {
         shouldRender = false;
       } else {
@@ -2552,19 +2591,19 @@ export class GameEngine {
         const dist = Math.max(0, Math.round(distance2D(this.playerX, this.playerZ, targetState.def.x, targetState.def.z)));
         guidance = {
           tutorialHint: {
-            step: activeMission.category === 'main' ? '开放主线' : '支线任务',
-            text: `${activeMission.title}：${activeMission.summary}（可骑自行车或驾驶厢车穿行东西胡同与南城）`,
+            step: activeMission.category === 'main' ? '主线' : '支线',
+            text: activeMission.title,
           },
           waypoint: { x: targetState.def.x, z: targetState.def.z, label: targetState.def.label, distance: dist },
         };
       } else if (this.survivalRemaining !== null) {
         guidance = {
-          tutorialHint: { step: '黎明封锁', text: '坚持倒计时结束！坦克无法进入胡同窄巷与南城。' },
-          waypoint: { x: -107, z: 56, label: '西胡同安全屋', distance: Math.round(distance2D(this.playerX, this.playerZ, -107, 56)) },
+          tutorialHint: { step: '封锁', text: '躲入胡同或南城，撑过倒计时' },
+          waypoint: { x: -107, z: 56, label: '安全屋', distance: Math.round(distance2D(this.playerX, this.playerZ, -107, 56)) },
         };
       } else {
         guidance = {
-          tutorialHint: { step: '自由漫游', text: '已探索全城主线！前往安全屋可切换时段，或在街头接取重复支线。' },
+          tutorialHint: { step: '自由漫游', text: '主线已通，安全屋可切时段' },
           waypoint: null,
         };
       }

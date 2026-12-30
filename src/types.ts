@@ -8,7 +8,7 @@ export type ChapterId = 'chapter-1' | 'chapter-2' | 'chapter-3';
 
 export type EndingType = 'peaceful_exit' | 'held_out' | 'arrested';
 
-export type GameMode = 'title' | 'playing' | 'paused' | 'ended';
+export type GameMode = 'title' | 'prologue' | 'playing' | 'paused' | 'ended';
 
 export type WantedLevel = 0 | 1 | 2 | 3 | 4 | 5;
 

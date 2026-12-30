@@ -359,6 +359,26 @@ export function updateOpenWorld(
   };
 }
 
+export function hasOpenWorldProgress(data: SaveData): boolean {
+  const ow = data.openWorld;
+  return (
+    ow.completedMissions.length > 0 ||
+    ow.sideQuestsDone > 0 ||
+    ow.openWorldMomentum > 0 ||
+    ow.discoveredDistricts.length > 1
+  );
+}
+
+export function hasExistingProgress(data: SaveData): boolean {
+  if (hasOpenWorldProgress(data)) return true;
+  if (data.unlockedEndings.length > 0) return true;
+  if (data.unlockedChapters.length > 1) return true;
+  return VALID_CHAPTERS.some((id) => {
+    const p = data.progress[id];
+    return p.completed || p.bestMomentum > 0 || p.bestTimeSeconds !== null;
+  });
+}
+
 function getBrowserStorage(): StorageLike | null {
   try {
     if (typeof window !== 'undefined' && window.localStorage) {

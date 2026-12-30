@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   createDefaultSave,
   detectDefaultQuality,
+  hasExistingProgress,
+  hasOpenWorldProgress,
   loadSave,
   recordChapterOutcome,
   saveGame,
@@ -126,5 +128,26 @@ describe('save system', () => {
     expect(reloaded.openWorld.openWorldMomentum).toBe(85);
     expect(reloaded.settings.cameraMode).toBe('first');
     expect(reloaded.settings.headBob).toBe(false);
+  });
+
+  it('distinguishes fresh saves from returning saves for title resume flow', () => {
+    const fresh = createDefaultSave('high');
+    expect(hasExistingProgress(fresh)).toBe(false);
+    expect(hasOpenWorldProgress(fresh)).toBe(false);
+
+    const owProg = updateOpenWorld(fresh, { discoveredDistricts: ['square', 'hutong_west'] });
+    expect(hasOpenWorldProgress(owProg)).toBe(true);
+    expect(hasExistingProgress(owProg)).toBe(true);
+
+    const chProg = recordChapterOutcome(fresh, {
+      chapterId: 'chapter-1',
+      ending: 'peaceful_exit',
+      completed: true,
+      momentum: 105,
+      survivalSeconds: 20,
+      elapsedSeconds: 45,
+    }).data;
+    expect(hasOpenWorldProgress(chProg)).toBe(false);
+    expect(hasExistingProgress(chProg)).toBe(true);
   });
 });

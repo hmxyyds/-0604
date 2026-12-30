@@ -108,27 +108,27 @@ export function computeChapterGuidance(ctx: GuidanceContext): {
     if (pendingPoster) {
       return {
         tutorialHint: {
-          step: `引导 ${ctx.postersDone + 1}/3`,
-          text: '跟随脚下金色箭头前往北侧红墙公告栏，靠近后长按 E / 互动键张贴大字报；注意避开岗哨视线。',
+          step: `${ctx.postersDone + 1}/3`,
+          text: '前往红墙公告栏，长按互动',
         },
-        waypoint: mkWp(pendingPoster.def.x, pendingPoster.def.z, pendingPoster.def.label),
+        waypoint: mkWp(pendingPoster.def.x, pendingPoster.def.z, '公告栏'),
       };
     }
     if (ctx.momentum < ctx.chapter.targetMomentum) {
       return {
         tutorialHint: {
-          step: '引导 2/3',
-          text: '大字报已贴完！前往广场中央纪念碑北侧台阶，长按 E 读稿演讲攒满声势值（达到 100）。',
+          step: '2/3',
+          text: '前往中央台阶，长按互动积攒声势',
         },
-        waypoint: mkWp(speech.x, speech.z, '纪念碑演讲台'),
+        waypoint: mkWp(speech.x, speech.z, '中央台阶'),
       };
     }
     return {
       tutorialHint: {
-        step: '引导 3/3',
-        text: '目标全部达成！跟随箭头退往西南角地下通道，长按 E 低调撤离即可通关并解锁下一关。',
+        step: '3/3',
+        text: '前往西南地下通道撤离',
       },
-      waypoint: mkWp(westExit.x, westExit.z, '西侧地下通道撤离口'),
+      waypoint: mkWp(westExit.x, westExit.z, '地下通道'),
     };
   }
 
@@ -137,52 +137,48 @@ export function computeChapterGuidance(ctx: GuidanceContext): {
       return {
         tutorialHint: {
           step: '护送中',
-          text: ctx.mountedBike
-            ? '物资已装在自行车后座！高速穿行避开瓦斯与警棍兵，送回西南角学生营地。'
-            : '正背负补给（移速降低）。小地图青色点为自行车，骑车可高速运送并减伤！',
+          text: ctx.mountedBike ? '骑车将物资送回营地' : '背负物资送回营地（可骑车）',
         },
-        waypoint: mkWp(campDrop.x, campDrop.z, '学生营地物资站'),
+        waypoint: mkWp(campDrop.x, campDrop.z, '营地'),
       };
     }
     const nextSupply = ctx.interactStates.find((s) => s.def.kind === 'supply_pickup' && !s.completed);
     if (nextSupply) {
       return {
         tutorialHint: {
-          step: `引导 ${ctx.suppliesDelivered + 1}/3`,
-          text: ctx.mountedBike
-            ? '正在骑行！直奔胡同补给点装上物资，路上按 E 可随时下车混入人群或换衣降星。'
-            : '出生点旁停着一辆自行车（小地图青色点），靠近按 E 上车即可高速躲避警棍兵与瓦斯！',
+          step: `${ctx.suppliesDelivered + 1}/3`,
+          text: ctx.mountedBike ? '骑行前往补给点' : '可先骑附近自行车前往补给点',
         },
-        waypoint: mkWp(nextSupply.def.x, nextSupply.def.z, nextSupply.def.label),
+        waypoint: mkWp(nextSupply.def.x, nextSupply.def.z, '补给点'),
       };
     }
     return {
       tutorialHint: {
-        step: '引导 3/3',
-        text: '2 份物资已全部送达！前往西侧地下通道低调撤离即可通关（亦可挑战点燃北口路障引坦克）。',
+        step: '3/3',
+        text: '物资齐备，前往西南通道撤离',
       },
-      waypoint: mkWp(westExit.x, westExit.z, '西侧地下通道撤离口'),
+      waypoint: mkWp(westExit.x, westExit.z, '地下通道'),
     };
   }
 
   if (ctx.wantedLevel >= 4) {
     const target =
       ctx.playerX <= 0
-        ? { x: westExit.x, z: westExit.z, label: '西侧地下通道（躲避坦克）' }
-        : { x: eastExit.x, z: eastExit.z, label: '东侧地下通道（躲避坦克）' };
+        ? { x: westExit.x, z: westExit.z, label: '西通道' }
+        : { x: eastExit.x, z: eastExit.z, label: '东通道' };
     return {
       tutorialHint: {
-        step: '生存引导',
-        text: '坦克无法进入两侧胡同窄巷！可骑附近自行车冲入胡同或地下通道，撑过倒计时即可通关。',
+        step: '突围',
+        text: '躲入两侧窄巷或地下通道',
       },
       waypoint: mkWp(target.x, target.z, target.label),
     };
   }
   return {
     tutorialHint: {
-      step: '生存引导',
-      text: '保持隐蔽或绕行胡同周旋，倒计时归零即可达成「坚持到最后」结局。',
+      step: '突围',
+      text: '隐蔽周旋至倒计时结束',
     },
-    waypoint: mkWp(westExit.x, westExit.z, '地下通道安全区'),
+    waypoint: mkWp(westExit.x, westExit.z, '地下通道'),
   };
 }

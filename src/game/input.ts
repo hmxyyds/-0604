@@ -85,7 +85,7 @@ export class InputManager {
           const pts = Array.from(this.activeTouches.values());
           this.lastPinchDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
         }
-        const halfW = window.innerWidth * 0.44;
+        const halfW = window.innerWidth * 0.48;
         if (e.clientX < halfW && this.joyPointerId === null) {
           this.joyPointerId = e.pointerId;
           this.joyOriginX = e.clientX;
@@ -304,7 +304,7 @@ export class InputManager {
 
   private updateJoystickVisual(knobX: number, knobY: number, active: boolean): void {
     if (this.joystickBaseEl) {
-      this.joystickBaseEl.style.opacity = active ? '0.96' : '0.48';
+      this.joystickBaseEl.style.opacity = active ? '0.92' : '0.34';
       if (active) {
         this.joystickBaseEl.style.left = `${this.joyOriginX - 54}px`;
         this.joystickBaseEl.style.top = `${this.joyOriginY - 54}px`;
