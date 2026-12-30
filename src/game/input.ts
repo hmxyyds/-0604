@@ -5,7 +5,6 @@ export interface InputSnapshot {
   crouch: boolean;
   interactHeld: boolean;
   vaultPressed: boolean;
-  cameraTogglePressed: boolean;
   lookDeltaX: number;
   lookDeltaY: number;
   zoomDelta: number;
@@ -19,7 +18,6 @@ export class InputManager {
   private touchCrouch = false;
   private touchInteract = false;
   private vaultQueued = false;
-  private cameraToggleQueued = false;
   private crouchToggled = false;
   private lookDeltaX = 0;
   private lookDeltaY = 0;
@@ -46,6 +44,7 @@ export class InputManager {
   private boundPointerDown: (e: PointerEvent) => void;
   private boundPointerMove: (e: PointerEvent) => void;
   private boundPointerUp: (e: PointerEvent) => void;
+  private boundMouseMoveLocked: (e: MouseEvent) => void;
   private boundWheel: (e: WheelEvent) => void;
   private boundBlur: () => void;
 
@@ -65,9 +64,6 @@ export class InputManager {
       }
       if (code === 'KeyC' && !e.repeat) {
         this.crouchToggled = !this.crouchToggled;
-      }
-      if (code === 'KeyV' && !e.repeat) {
-        this.cameraToggleQueued = true;
       }
       this.keys.add(code);
     };
@@ -103,6 +99,21 @@ export class InputManager {
           this.canvas.setPointerCapture?.(e.pointerId);
         }
       } else {
+        // Optional Pointer Lock for crisp desktop FPS look (Esc releases; drag fallback remains active)
+        if (
+          e.button === 0 &&
+          target === this.canvas &&
+          document.pointerLockElement !== this.canvas &&
+          typeof this.canvas.requestPointerLock === 'function' &&
+          window.matchMedia?.('(pointer: fine)').matches
+        ) {
+          try {
+            const p = this.canvas.requestPointerLock() as unknown as Promise<void> | undefined;
+            if (p && typeof p.catch === 'function') p.catch(() => {});
+          } catch {
+            // Silently fall back to mouse drag
+          }
+        }
         this.mouseDragging = true;
         this.lookPointerId = e.pointerId;
         this.lookLastX = e.clientX;
@@ -110,11 +121,17 @@ export class InputManager {
       }
     };
 
+    this.boundMouseMoveLocked = (e) => {
+      if (!this.active || document.pointerLockElement !== this.canvas) return;
+      const scale = 0.0028 * this.sensitivity;
+      this.lookDeltaX += e.movementX * scale;
+      this.lookDeltaY += e.movementY * scale;
+    };
+
     this.boundPointerMove = (e) => {
-      if (!this.active) return;
+      if (!this.active || document.pointerLockElement === this.canvas) return;
       if (e.pointerType === 'touch' && this.activeTouches.has(e.pointerId)) {
         this.activeTouches.set(e.pointerId, { x: e.clientX, y: e.clientY });
-        // Two-finger pinch zooms camera when both touches are outside single-finger joystick drag
         if (this.activeTouches.size === 2 && this.joyPointerId === null) {
           const pts = Array.from(this.activeTouches.values());
           const d = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
@@ -182,6 +199,7 @@ export class InputManager {
     window.addEventListener('pointermove', this.boundPointerMove);
     window.addEventListener('pointerup', this.boundPointerUp);
     window.addEventListener('pointercancel', this.boundPointerUp);
+    window.addEventListener('mousemove', this.boundMouseMoveLocked);
     window.addEventListener('wheel', this.boundWheel, { passive: true });
     window.addEventListener('blur', this.boundBlur);
   }
@@ -200,6 +218,13 @@ export class InputManager {
     if (!active) {
       this.keys.clear();
       this.resetTouch();
+      if (document.pointerLockElement === this.canvas) {
+        try {
+          document.exitPointerLock?.();
+        } catch {
+          // Ignore exit errors
+        }
+      }
     }
   }
 
@@ -252,14 +277,12 @@ export class InputManager {
       crouch: this.crouchToggled,
       interactHeld: this.touchInteract || this.keys.has('KeyE'),
       vaultPressed: this.vaultQueued,
-      cameraTogglePressed: this.cameraToggleQueued,
       lookDeltaX: this.lookDeltaX,
       lookDeltaY: this.lookDeltaY,
       zoomDelta: this.zoomDelta,
     };
 
     this.vaultQueued = false;
-    this.cameraToggleQueued = false;
     this.lookDeltaX = 0;
     this.lookDeltaY = 0;
     this.zoomDelta = 0;
@@ -304,6 +327,7 @@ export class InputManager {
     window.removeEventListener('pointermove', this.boundPointerMove);
     window.removeEventListener('pointerup', this.boundPointerUp);
     window.removeEventListener('pointercancel', this.boundPointerUp);
+    window.removeEventListener('mousemove', this.boundMouseMoveLocked);
     window.removeEventListener('wheel', this.boundWheel);
     window.removeEventListener('blur', this.boundBlur);
   }

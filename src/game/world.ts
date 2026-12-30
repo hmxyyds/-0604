@@ -23,6 +23,7 @@ import { buildOpenWorldLayer } from './openWorldBuilder.ts';
 import { type CinemaHdriSet, ensureCinemaHdri, streamCinemaPack } from './cinemaAssets.ts';
 import { isSoftwareWebGL } from './cinemaPost.ts';
 import { createWetRoadPuddles } from './wetRoad.ts';
+import { isInViewCone, mergeStaticByMaterial } from './spatialOptimizer.ts';
 
 export interface WorldHandles {
   root: THREE.Group;
@@ -37,8 +38,8 @@ export interface WorldHandles {
   fillLight: THREE.DirectionalLight;
   applyTimeOfDay: (tod: TimeOfDay, blackout: boolean) => void;
   applyQuality: (tier: QualityTier) => void;
-  updateCrowdSway: (time: number, dt?: number) => void;
-  updateShadowFocus: (x: number, z: number) => void;
+  updateCrowdSway: (time: number, dt?: number, camX?: number, camZ?: number, camYaw?: number) => void;
+  updateShadowFocus: (x: number, z: number, camYaw?: number) => void;
   setOpenWorldMode: (enabled: boolean) => void;
   updateOpenWorldCulling: (x: number, z: number) => void;
   resetBarricades: () => void;
@@ -1149,12 +1150,32 @@ export function buildWorld(
     extraPropsGroup.visible = currentTier !== 'low';
   });
 
+  // Merge static architectural meshes sharing materials (gatehouse arches/posts, memorial columns/steps, hutong roofs/windows)
+  const mergeSkip = new Set<THREE.Object3D>([
+    ...barricadeMeshes.values(),
+    ...fallback.huabiao,
+    ...fallback.underpasses,
+    ...fallback.noticeBoards,
+    ...fallback.tents,
+    ...fallback.trees,
+    ...fallback.lampPoles,
+    ...gateGlows,
+    haloGroup,
+    dustPoints,
+  ]);
+  for (const m of interactableMarkers.values()) {
+    mergeSkip.add(m.group);
+  }
+  if (wetRoad.mesh) mergeSkip.add(wetRoad.mesh);
+  mergeStaticByMaterial(root, mergeSkip);
+
   let crowdSkip = false;
   let crowdAccumDt = 0;
-  const updateCrowdSway = (time: number, dt = 0.016) => {
+  const updateCrowdSway = (time: number, dt = 0.016, camX?: number, camZ?: number, camYaw?: number) => {
     wetRoad.update(time);
     treeSwayUpdater?.(time);
     if (glbCrowd && glbCrowd.root.visible) {
+      const hasCam = camX !== undefined && camZ !== undefined && camYaw !== undefined;
       for (const w of glbCrowd.walkers) {
         const len = Math.max(1, Math.hypot(w.x1 - w.x0, w.z1 - w.z0));
         w.progress += ((w.speed * dt) / len) * w.dir;
@@ -1165,21 +1186,31 @@ export function buildWorld(
           w.progress = 0;
           w.dir = 1;
         }
-        w.obj.position.set(
-          THREE.MathUtils.lerp(w.x0, w.x1, w.progress),
-          0,
-          THREE.MathUtils.lerp(w.z0, w.z1, w.progress),
-        );
+        const wx = THREE.MathUtils.lerp(w.x0, w.x1, w.progress);
+        const wz = THREE.MathUtils.lerp(w.z0, w.z1, w.progress);
+        w.obj.position.set(wx, 0, wz);
         const dx = (w.x1 - w.x0) * w.dir;
         const dz = (w.z1 - w.z0) * w.dir;
         w.obj.rotation.y = Math.atan2(dx, dz);
+        // Hide sidewalk walkers strictly outside view cone + distance
+        if (hasCam) {
+          w.obj.visible = isInViewCone(camX, camZ, camYaw, wx, wz, 0.12, 95);
+        }
       }
       crowdAccumDt += dt;
       crowdSkip = !crowdSkip;
       if (!crowdSkip) {
         const step = crowdAccumDt;
         crowdAccumDt = 0;
-        for (const m of glbCrowd.mixers) m.update(step);
+        for (const m of glbCrowd.mixers) {
+          const obj = m.getRoot() as THREE.Object3D;
+          const anchor = obj.parent && obj.parent !== glbCrowd.root ? obj.parent : obj;
+          if (!obj.visible || !anchor.visible) continue;
+          if (hasCam && !isInViewCone(camX, camZ, camYaw, anchor.position.x, anchor.position.z, 0.05, 85)) {
+            continue;
+          }
+          m.update(step);
+        }
       }
     } else {
       crowdBaseTransforms.forEach((c, i) => {
@@ -1412,11 +1443,14 @@ export function buildWorld(
   };
 
   const sunOffset = new THREE.Vector3();
-  const updateShadowFocus = (x: number, z: number) => {
+  const updateShadowFocus = (x: number, z: number, camYaw?: number) => {
     if (!sunLight.castShadow) return;
+    const shift = camYaw !== undefined ? 16 : 0;
+    const tx = camYaw !== undefined ? x - Math.sin(camYaw) * shift : x;
+    const tz = camYaw !== undefined ? z - Math.cos(camYaw) * shift : z;
     // Snap shadow camera target to 1m grid to prevent shimmering edges when walking/riding
-    const sx = Math.round(x);
-    const sz = Math.round(z);
+    const sx = Math.round(tx);
+    const sz = Math.round(tz);
     if (sunLight.target.position.x === sx && sunLight.target.position.z === sz) return;
     if (lastTod === 'morning') sunOffset.set(52, 42, 34);
     else if (lastTod === 'dusk') sunOffset.set(-58, 19, -16);

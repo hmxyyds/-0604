@@ -600,3 +600,63 @@ describe('cinema PBR asset pack integrity', () => {
     }
   });
 });
+
+import {
+  DynamicResolutionController,
+  bearingToStereoPan,
+  computeRelativeBearing,
+  isInViewCone,
+  mergeStaticByMaterial,
+} from '../src/game/spatialOptimizer.ts';
+
+describe('pure-FPV view-cone optimizer, batching, and stereo bearing', () => {
+  it('computes accurate relative bearings, stereo pan, and cone culling checks', () => {
+    // Facing -Z (yaw=0): target at (0, -20) is straight ahead (0 rad, pan 0)
+    const ahead = computeRelativeBearing(0, 0, -20);
+    expect(ahead).toBeCloseTo(0, 4);
+    expect(bearingToStereoPan(ahead)).toBeCloseTo(0, 4);
+
+    // Facing -Z (yaw=0): target at (+20, 0) is right (+PI/2, pan +1)
+    const right = computeRelativeBearing(0, 20, 0);
+    expect(right).toBeCloseTo(Math.PI / 2, 4);
+    expect(bearingToStereoPan(right)).toBeCloseTo(1, 4);
+
+    // Facing -Z (yaw=0): target at (0, +20) is behind (+/-PI)
+    const behind = computeRelativeBearing(0, 0, 20);
+    expect(Math.abs(behind)).toBeCloseTo(Math.PI, 4);
+
+    expect(isInViewCone(0, 0, 0, 0, -25, 0.2, 80)).toBe(true);
+    expect(isInViewCone(0, 0, 0, 0, 25, 0.2, 80)).toBe(false);
+    expect(isInViewCone(0, 0, 0, 0, 2, 0.2, 80)).toBe(true); // within 4m safety radius
+    expect(isInViewCone(0, 0, 0, 0, -120, 0.2, 80)).toBe(false); // beyond maxDist
+  });
+
+  it('merges static meshes sharing identical materials to reduce draw calls', () => {
+    const grp = new THREE.Group();
+    const sharedMat = new THREE.MeshStandardMaterial({ color: 0xaaaaaa });
+    for (let i = 0; i < 6; i++) {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), sharedMat);
+      m.position.set(i * 2, 0, 0);
+      grp.add(m);
+    }
+    const saved = mergeStaticByMaterial(grp);
+    expect(saved).toBe(5);
+    expect(grp.children.length).toBe(1);
+    sharedMat.dispose();
+  });
+
+  it('scales dynamic resolution down on slow frames and skips software WebGL', () => {
+    const drs = new DynamicResolutionController(1.25, 0.72, 1.75);
+    expect(drs.sample(0.1, true)).toBeNull();
+    let reduced: number | null = null;
+    for (let i = 0; i < 30; i++) {
+      const r = drs.sample(0.05, false); // ~20 FPS
+      if (r !== null) {
+        reduced = r;
+        break;
+      }
+    }
+    expect(reduced).not.toBeNull();
+    expect(reduced!).toBeLessThan(1.25);
+  });
+});

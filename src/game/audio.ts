@@ -18,6 +18,7 @@ export class SoundEngine {
   private engineOsc: OscillatorNode | null = null;
   private engineSubOsc: OscillatorNode | null = null;
   private engineGain: GainNode | null = null;
+  private enginePanner: StereoPannerNode | null = null;
   private crowdGain: GainNode | null = null;
   private gasGain: GainNode | null = null;
   private noiseBuf: AudioBuffer | null = null;
@@ -63,7 +64,7 @@ export class SoundEngine {
       this.ambientBusGain.gain.value = this.ambienceVolume;
       this.ambientBusGain.connect(this.masterGain);
 
-      // Continuous low-frequency tank diesel rumble loop
+      // Continuous low-frequency spatialized tank diesel rumble loop
       this.engineGain = this.ctx.createGain();
       this.engineGain.gain.value = 0;
       const engineFilter = this.ctx.createBiquadFilter();
@@ -78,7 +79,13 @@ export class SoundEngine {
       this.engineOsc.connect(engineFilter);
       this.engineSubOsc.connect(engineFilter);
       engineFilter.connect(this.engineGain);
-      this.engineGain.connect(this.ambientBusGain);
+      if (typeof this.ctx.createStereoPanner === 'function') {
+        this.enginePanner = this.ctx.createStereoPanner();
+        this.engineGain.connect(this.enginePanner);
+        this.enginePanner.connect(this.ambientBusGain);
+      } else {
+        this.engineGain.connect(this.ambientBusGain);
+      }
       this.engineOsc.start();
       this.engineSubOsc.start();
 
@@ -194,7 +201,7 @@ export class SoundEngine {
     }
   }
 
-  public updateTankRumble(nearestTankDistance: number | null, active: boolean): void {
+  public updateTankRumble(nearestTankDistance: number | null, active: boolean, pan = 0): void {
     if (!this.ctx || !this.engineGain || !this.engineOsc) return;
     if (!active || nearestTankDistance === null) {
       this.engineGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.15);
@@ -204,6 +211,10 @@ export class SoundEngine {
     const targetGain = proximity * proximity * 0.34;
     this.engineGain.gain.setTargetAtTime(targetGain, this.ctx.currentTime, 0.1);
     this.engineOsc.frequency.setTargetAtTime(36 + proximity * 18, this.ctx.currentTime, 0.12);
+    if (this.enginePanner) {
+      const clampedPan = Math.max(-1, Math.min(1, Number.isFinite(pan) ? pan : 0));
+      this.enginePanner.pan.setTargetAtTime(clampedPan, this.ctx.currentTime, 0.08);
+    }
   }
 
   public updateAmbience(crowdIntensity: number, gasIntensity: number): void {

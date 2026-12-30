@@ -13,6 +13,7 @@ import type {
   MissionDef,
   QualityTier,
   SaveData,
+  ThreatArc,
   TimeOfDay,
   VehicleKind,
   WantedLevel,
@@ -24,6 +25,13 @@ import { FollowCameraController } from './camera.ts';
 import { CHAPTER_MAP, ENDINGS } from './chapters.ts';
 import { getCinemaLoadStatus } from './cinemaAssets.ts';
 import { type CinemaPostPipeline, createCinemaPostPipeline, isSoftwareWebGL } from './cinemaPost.ts';
+import { FirstPersonRig } from './fpvRig.ts';
+import {
+  DynamicResolutionController,
+  bearingToStereoPan,
+  computeRelativeBearing,
+  isInViewCone,
+} from './spatialOptimizer.ts';
 import {
   APC_STOP_POINTS,
   BIKE_CONSTANTS,
@@ -245,6 +253,10 @@ export class GameEngine {
 
   // Camera orbit controller
   private followCam = new FollowCameraController();
+  private fpvRig = new FirstPersonRig();
+  private drs = new DynamicResolutionController(1.25, 0.72, 1.75);
+  private lastPlayerYaw = Math.PI;
+  private smoothTurnRate = 0;
   private pendingLookX = 0;
   private pendingLookY = 0;
   private pendingZoom = 0;
@@ -307,7 +319,9 @@ export class GameEngine {
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.2, 320);
+    this.camera = new THREE.PerspectiveCamera(72, 16 / 9, 0.08, 320);
+    this.camera.add(this.fpvRig.root);
+    this.scene.add(this.camera);
 
     this.textures = createProceduralTextures();
     // Kick off hero models first (student/guard/tank/bicycle) so player appears ASAP
@@ -522,23 +536,16 @@ export class GameEngine {
   }
 
   private syncPlayerVisibility(): void {
-    const isVan = this.mountedVehicleKind === 'van';
-    const isFpv = this.saveData.settings.cameraMode === 'first';
-    this.playerRig.group.visible = !isVan && !isFpv;
+    const isPlayingOrPaused = this.mode === 'playing' || this.mode === 'paused';
+    this.playerRig.group.visible = !isPlayingOrPaused && this.mountedVehicleKind !== 'van';
   }
 
-  public setCameraMode(mode: CameraMode): void {
-    this.saveData = updateSettings(this.saveData, { cameraMode: mode });
-    this.followCam.setMode(mode, this.playerYaw);
+  public setCameraMode(_mode: CameraMode): void {
+    this.saveData = updateSettings(this.saveData, { cameraMode: 'first' });
+    this.followCam.setMode('first', this.playerYaw);
     this.syncPlayerVisibility();
     saveGame(this.saveData);
-    this.showBanner(mode === 'first' ? '已切换：第一人称视角（V 键 / 按钮切回）' : '已切换：第三人称视角', 1.8);
     this.pushHud(true);
-  }
-
-  public toggleCameraMode(): void {
-    const next: CameraMode = this.saveData.settings.cameraMode === 'first' ? 'third' : 'first';
-    this.setCameraMode(next);
   }
 
   public setHeadBob(enabled: boolean): void {
@@ -1140,15 +1147,53 @@ export class GameEngine {
       }
     }
 
+    if (this.mode === 'playing') {
+      const nextRatio = this.drs.sample(rawDt, isSoftwareWebGL(this.renderer));
+      if (nextRatio !== null) {
+        this.renderer.setPixelRatio(nextRatio);
+        this.post.resize(
+          this.canvas.clientWidth || window.innerWidth,
+          this.canvas.clientHeight || window.innerHeight,
+          nextRatio,
+        );
+      }
+    }
+
     if (this.mode === 'title') {
       this.simTime += dt;
+      this.fpvRig.update({
+        visible: false,
+        vehicleKind: null,
+        moveSpeed: 0,
+        turnRate: 0,
+        crouching: false,
+        interacting: false,
+        vaulting: false,
+        headBob: false,
+        simTime: this.simTime,
+        dt,
+      });
       this.world.updateCrowdSway(this.simTime, dt);
       this.updateTitleCamera();
     } else if (this.mode === 'playing') {
       this.simTime += dt;
       this.stepSimulation(dt);
-      this.world.updateCrowdSway(this.simTime, dt);
+      this.world.updateCrowdSway(this.simTime, dt, this.playerX, this.playerZ, this.followCam.yaw);
       this.updateFollowCamera(dt);
+      this.fpvRig.update({
+        visible: true,
+        vehicleKind: this.mountedVehicleKind,
+        moveSpeed: this.playerSpeed,
+        turnRate: this.smoothTurnRate,
+        crouching: !this.mountedBikeId && this.input.isCrouchToggled(),
+        interacting: this.activeHoldId !== null && this.activeHoldProgress > 0,
+        vaulting: this.vaultTimer > 0,
+        headBob: this.saveData.settings.headBob,
+        simTime: this.simTime,
+        dt,
+      });
+    } else if (this.mode === 'ended') {
+      this.fpvRig.root.visible = false;
     }
 
     if (this.mode !== 'paused') {
@@ -1241,9 +1286,6 @@ export class GameEngine {
     }
 
     const inp = this.input.poll();
-    if (inp.cameraTogglePressed) {
-      this.toggleCameraMode();
-    }
     this.pendingLookX += inp.lookDeltaX;
     this.pendingLookY += inp.lookDeltaY;
     this.pendingZoom += inp.zoomDelta;
@@ -1378,8 +1420,8 @@ export class GameEngine {
         this.applyPlayerDamage(dmgRate * dt, false);
       }
 
-      // Camera-relative ground movement (on foot or riding bicycle / van)
-      const isFpvOnFoot = this.saveData.settings.cameraMode === 'first' && !inVehicle;
+      // Camera-relative ground movement (on foot always uses FPS forward/strafe in pure FPV)
+      const isFpvOnFoot = !inVehicle;
       const forwardX = -Math.sin(this.followCam.yaw);
       const forwardZ = -Math.cos(this.followCam.yaw);
       const rightX = Math.cos(this.followCam.yaw);
@@ -1602,14 +1644,28 @@ export class GameEngine {
     const crowdIntensity = Math.max(0, 1 - closestCrowd / 28);
     this.sound.updateAmbience(crowdIntensity, this.gasIntensity);
 
-    // Tank engine audio scaled to closest tank
+    // Smooth turn rate for FPV steering wheel, handlebar banking, and camera roll
+    let yawDiff = this.playerYaw - this.lastPlayerYaw;
+    while (yawDiff > Math.PI) yawDiff -= Math.PI * 2;
+    while (yawDiff < -Math.PI) yawDiff += Math.PI * 2;
+    this.lastPlayerYaw = this.playerYaw;
+    const rawTurnRate = dt > 0.001 ? Math.max(-4, Math.min(4, yawDiff / dt)) : 0;
+    this.smoothTurnRate += (rawTurnRate - this.smoothTurnRate) * Math.min(1, dt * 8);
+
+    // Spatialized tank diesel rumble panned relative to camera yaw
     let nearestTankDist: number | null = null;
+    let nearestTankPan = 0;
     for (const tk of this.tanks) {
-      const d = distance2D(this.playerX, this.playerZ, tk.x, tk.z);
-      if (nearestTankDist === null || d < nearestTankDist) nearestTankDist = d;
+      const dx = tk.x - this.playerX;
+      const dz = tk.z - this.playerZ;
+      const d = Math.hypot(dx, dz);
+      if (nearestTankDist === null || d < nearestTankDist) {
+        nearestTankDist = d;
+        nearestTankPan = bearingToStereoPan(computeRelativeBearing(this.followCam.yaw, dx, dz));
+      }
     }
-    this.sound.updateTankRumble(nearestTankDist, true);
-    this.world.updateShadowFocus(this.playerX, this.playerZ);
+    this.sound.updateTankRumble(nearestTankDist, true, nearestTankPan);
+    this.world.updateShadowFocus(this.playerX, this.playerZ, this.followCam.yaw);
   }
 
   private handleWantedEscalation(level: WantedLevel): void {
@@ -1961,10 +2017,13 @@ export class GameEngine {
       g.rig.group.position.set(g.x, getGroundHeight(g.x, g.z), g.z);
       g.rig.group.rotation.y = g.yaw;
       const gSpeed = mlen > 0.25 ? spd : 0;
-      if (g.gltfCtrl) {
-        stepGltfHuman(g.gltfCtrl, dt, gSpeed, false, false, false, false);
-      } else {
-        animateHuman(g.rig, gSpeed, false, this.simTime);
+      const guardVisible = dist <= 14 || isInViewCone(this.playerX, this.playerZ, this.followCam.yaw, g.x, g.z, 0.08, 105);
+      if (guardVisible) {
+        if (g.gltfCtrl) {
+          stepGltfHuman(g.gltfCtrl, dt, gSpeed, false, false, false, false);
+        } else {
+          animateHuman(g.rig, gSpeed, false, this.simTime);
+        }
       }
       if (g.rig.headLightCone) {
         (g.rig.headLightCone.material as THREE.MeshBasicMaterial).color.setHex(
@@ -2303,7 +2362,7 @@ export class GameEngine {
     this.pendingZoom = 0;
     this.followCam.update(this.camera, {
       dt,
-      mode: this.saveData.settings.cameraMode,
+      mode: 'first',
       headBob: this.saveData.settings.headBob,
       simTime: this.simTime,
       focusX: this.playerX,
@@ -2315,6 +2374,8 @@ export class GameEngine {
       ridingBike: this.mountedBikeId !== null,
       vehicleKind: this.mountedVehicleKind,
       crouching: !this.mountedBikeId && this.input.isCrouchToggled(),
+      turnRate: this.smoothTurnRate,
+      vaulting: this.vaultTimer > 0,
       lookDeltaX: lookX,
       lookDeltaY: lookY,
       zoomDelta: zoom,
@@ -2415,7 +2476,7 @@ export class GameEngine {
 
   private buildMinimap(): MinimapEntity[] {
     const items: MinimapEntity[] = [
-      { x: this.playerX, z: this.playerZ, kind: 'player', yaw: this.playerYaw },
+      { x: this.playerX, z: this.playerZ, kind: 'player', yaw: this.followCam.yaw },
     ];
     for (const z of SAFE_ZONES) {
       if (z.kind === 'underpass') items.push({ x: z.x, z: z.z, kind: 'underpass' });
@@ -2536,6 +2597,45 @@ export class GameEngine {
       this.waypointArrow.visible = false;
     }
 
+    const threatArcs: ThreatArc[] = [];
+    if (this.mode === 'playing') {
+      for (const tk of this.tanks) {
+        const dx = tk.x - this.playerX;
+        const dz = tk.z - this.playerZ;
+        const d = Math.hypot(dx, dz);
+        if (d < 68) {
+          threatArcs.push({
+            angleRad: computeRelativeBearing(this.followCam.yaw, dx, dz),
+            intensity: Math.max(0.18, Math.min(1, 1 - d / 68)),
+            kind: 'tank',
+          });
+        }
+      }
+      for (const g of this.guards) {
+        const dx = g.x - this.playerX;
+        const dz = g.z - this.playerZ;
+        const d = Math.hypot(dx, dz);
+        if (d < 22 && (g.alerted || d < 12)) {
+          threatArcs.push({
+            angleRad: computeRelativeBearing(this.followCam.yaw, dx, dz),
+            intensity: Math.max(0.16, Math.min(0.9, (g.alerted ? 1 : 0.6) * (1 - d / 24))),
+            kind: 'guard',
+          });
+        }
+      }
+      if (guidance.waypoint && guidance.waypoint.distance > 4) {
+        threatArcs.push({
+          angleRad: computeRelativeBearing(
+            this.followCam.yaw,
+            guidance.waypoint.x - this.playerX,
+            guidance.waypoint.z - this.playerZ,
+          ),
+          intensity: 0.42,
+          kind: 'objective',
+        });
+      }
+    }
+
     const snap: HudSnapshot = {
       mode: this.mode,
       entryMode: this.entryMode,
@@ -2577,8 +2677,10 @@ export class GameEngine {
       fpsEstimate: this.fpsEstimate,
       disguiseActive: this.disguiseTimer > 0,
       muted: this.saveData.settings.muted,
-      cameraMode: this.saveData.settings.cameraMode,
+      cameraMode: 'first',
+      cameraYaw: this.followCam.yaw,
       headBob: this.saveData.settings.headBob,
+      threatArcs,
       assetProgress: getAssetLoadProgress(),
       cinemaProgress: getCinemaLoadStatus(),
     };

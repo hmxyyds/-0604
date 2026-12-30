@@ -911,6 +911,17 @@ input[type="range"]::-webkit-slider-thumb {
   z-index: 12;
 }
 
+#fpv-threat-layer {
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  width: min(76vmin, 420px);
+  height: min(76vmin, 420px);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  z-index: 11;
+}
+
 .asset-progress {
   color: var(--accent-amber);
   font-weight: 600;

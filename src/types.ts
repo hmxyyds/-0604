@@ -280,9 +280,17 @@ export interface HudSnapshot {
   disguiseActive: boolean;
   muted: boolean;
   cameraMode: CameraMode;
+  cameraYaw: number;
   headBob: boolean;
+  threatArcs: ThreatArc[];
   assetProgress: { loaded: number; total: number };
   cinemaProgress: { loaded: number; total: number; ready: boolean };
+}
+
+export interface ThreatArc {
+  angleRad: number; // 0 = ahead, +PI/2 = right, -PI/2 = left, +/-PI = behind
+  intensity: number; // 0..1
+  kind: 'tank' | 'guard' | 'objective';
 }
 
 export interface WorldInteractableState {

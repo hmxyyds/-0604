@@ -123,8 +123,8 @@ export function createDefaultSave(defaultQuality: QualityTier = 'medium'): SaveD
       haptics: true,
       sfxVolume: 0.85,
       ambienceVolume: 0.65,
-      cameraMode: 'third',
       headBob: true,
+      cameraMode: 'first',
     },
   };
 }

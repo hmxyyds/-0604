@@ -21,6 +21,8 @@ export interface CameraUpdateInput {
   ridingBike: boolean;
   vehicleKind?: VehicleKind | null;
   crouching?: boolean;
+  turnRate?: number;
+  vaulting?: boolean;
   lookDeltaX: number;
   lookDeltaY: number;
   zoomDelta: number;
@@ -54,8 +56,9 @@ export class FollowCameraController {
   public distance = 9.4;
   private manualCooldown = 0;
   private currentDistance = 9.4;
-  private currentFov = 60;
-  private lastMode: CameraMode = 'third';
+  private currentFov = 72;
+  private currentRoll = 0;
+  private lastMode: CameraMode = 'first';
 
   public reset(yaw: number, pitch = 0.42, distance = 9.4): void {
     this.yaw = yaw;
@@ -64,7 +67,8 @@ export class FollowCameraController {
     this.distance = distance;
     this.currentDistance = distance;
     this.manualCooldown = 0;
-    this.currentFov = 60;
+    this.currentFov = 72;
+    this.currentRoll = 0;
   }
 
   public setMode(mode: CameraMode, playerYaw?: number): void {
@@ -79,7 +83,7 @@ export class FollowCameraController {
   }
 
   public update(camera: THREE.PerspectiveCamera, input: CameraUpdateInput): void {
-    const mode: CameraMode = input.mode ?? 'third';
+    const mode: CameraMode = input.mode ?? 'first';
     if (mode !== this.lastMode) {
       this.setMode(mode, input.playerYaw);
     }
@@ -107,8 +111,11 @@ export class FollowCameraController {
         this.yaw += diff * Math.min(1, input.dt * (isVan ? 2.8 : 2.2));
       }
 
+      const sprintBoost = !inVehicle && input.headBob !== false
+        ? Math.max(0, Math.min(1, (input.moveSpeed - 5.8) / 3.0)) * 7.0
+        : 0;
       const speedRatio = inVehicle ? Math.max(0, Math.min(1, (input.moveSpeed - 4) / 10)) : 0;
-      const desiredFov = inVehicle ? 78 + speedRatio * 5 : 72;
+      const desiredFov = inVehicle ? 78 + speedRatio * 6 : 72 + sprintBoost;
       this.currentFov += (desiredFov - this.currentFov) * Math.min(1, input.dt * 6.5);
       if (Math.abs(camera.fov - this.currentFov) > 0.05) {
         camera.fov = this.currentFov;
@@ -126,19 +133,30 @@ export class FollowCameraController {
         forwardOffset = 0.34;
       }
 
-      // Subtle optional breathing / stride bob for immersion without inducing dizziness
+      // Subtle optional stride bob & vault lift for immersion (gated by headBob)
       let bobY = 0;
-      if (input.headBob !== false && input.moveSpeed > 0.6) {
+      let vaultDip = 0;
+      const allowMotion = input.headBob !== false;
+      if (allowMotion && input.moveSpeed > 0.6) {
         const t = input.simTime ?? 0;
-        const amp = isVan ? 0.015 : inVehicle ? 0.025 : input.crouching ? 0.022 : 0.042;
+        const amp = isVan ? 0.014 : inVehicle ? 0.024 : input.crouching ? 0.02 : 0.04;
         const freq = isVan ? 14 : inVehicle ? 9.5 : input.moveSpeed > 6 ? 11.5 : 8.2;
         bobY = Math.sin(t * freq) * amp * Math.min(1, input.moveSpeed / 5);
       }
+      if (allowMotion && input.vaulting) {
+        vaultDip = -0.14;
+      }
+
+      const targetRoll = allowMotion
+        ? Math.max(-0.055, Math.min(0.055, -(input.turnRate ?? 0) * (isVan ? 0.018 : inVehicle ? 0.032 : 0.012)))
+        : 0;
+      this.currentRoll += (targetRoll - this.currentRoll) * Math.min(1, input.dt * 8);
 
       const fwdX = -Math.sin(this.yaw);
       const fwdZ = -Math.cos(this.yaw);
-      const cosP = Math.cos(this.fpvPitch);
-      const sinP = Math.sin(this.fpvPitch);
+      const effPitch = this.fpvPitch + vaultDip;
+      const cosP = Math.cos(effPitch);
+      const sinP = Math.sin(effPitch);
 
       const shakeX = (Math.random() - 0.5) * input.shakeIntensity * 0.28;
       const shakeY = (Math.random() - 0.5) * input.shakeIntensity * 0.2;
@@ -149,6 +167,9 @@ export class FollowCameraController {
 
       camera.position.set(eyeX, eyeY, eyeZ);
       camera.lookAt(eyeX + fwdX * cosP * 12, eyeY + sinP * 12, eyeZ + fwdZ * cosP * 12);
+      if (Math.abs(this.currentRoll) > 0.0004) {
+        camera.rotateZ(this.currentRoll);
+      }
       return;
     }
 

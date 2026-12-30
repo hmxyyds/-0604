@@ -56,8 +56,7 @@ export class HudController {
   private tutorialTextEl: HTMLDivElement | null = null;
   private waypointChip: HTMLDivElement | null = null;
   private quickMuteBtn: HTMLButtonElement | null = null;
-  private cameraModeBtn: HTMLButtonElement | null = null;
-  private fpvReticle: HTMLDivElement | null = null;
+  private threatSvg: SVGSVGElement | null = null;
   private titleAssetProgressEl: HTMLSpanElement | null = null;
   private minimapBg: HTMLCanvasElement | null = null;
   private owMinimapBg: HTMLCanvasElement | null = null;
@@ -74,7 +73,7 @@ export class HudController {
   private lastStarClasses: string[] = [];
   private lastAssetProgressText = '';
   private lastMutedState: boolean | null = null;
-  private lastCameraMode: HudSnapshot['cameraMode'] | null = null;
+  private lastThreatHtml = '';
 
   constructor(root: HTMLElement, engine: GameEngine) {
     this.root = root;
@@ -180,8 +179,7 @@ export class HudController {
     this.tutorialTextEl = null;
     this.waypointChip = null;
     this.quickMuteBtn = null;
-    this.cameraModeBtn = null;
-    this.fpvReticle = null;
+    this.threatSvg = null;
     this.titleAssetProgressEl = null;
     this.lastPillsHtml = '';
     this.lastObjHtml = '';
@@ -194,7 +192,7 @@ export class HudController {
     this.lastStarClasses = [];
     this.lastAssetProgressText = '';
     this.lastMutedState = null;
-    this.lastCameraMode = null;
+    this.lastThreatHtml = '';
   }
 
   private buildTitleScreen(save: SaveData): void {
@@ -323,7 +321,8 @@ export class HudController {
       <div class="fx-vignette"></div>
       <div class="fx-hit"></div>
       <div class="fx-gas"></div>
-      <div id="fpv-reticle" style="display:${save.settings.cameraMode === 'first' ? 'block' : 'none'};"></div>
+      <div id="fpv-reticle"></div>
+      <svg id="fpv-threat-layer" viewBox="0 0 200 200" aria-hidden="true"></svg>
 
       <div class="hud-top-left">
         <div class="meter-row">
@@ -361,9 +360,6 @@ export class HudController {
             <span class="star">★</span>
             <span class="star">★</span>
           </div>
-          <button class="btn btn-sm hud-interactive ${save.settings.cameraMode === 'first' ? 'btn-active' : ''}" id="btn-camera-mode" title="切换第一/第三人称 (V)">
-            ${save.settings.cameraMode === 'first' ? '1P' : '3P'}
-          </button>
           <button class="btn btn-sm hud-interactive ${save.settings.muted ? 'btn-active' : ''}" id="btn-quick-mute" title="静音切换">
             ${save.settings.muted ? '🔇' : '🔊'}
           </button>
@@ -399,14 +395,14 @@ export class HudController {
         <button class="act-btn" id="btn-touch-sprint">奔跑<small>Shift</small></button>
       </div>
 
-      <div class="desktop-hint">WASD 移动 · 拖拽鼠标旋转镜头 · V 切换视角 · Shift 奔跑 · Space 翻越 · C 蹲下隐蔽 · E 长按互动</div>
+      <div class="desktop-hint">WASD 移动 · 点击画面自由环顾（Esc 释放）或拖拽转头 · Shift 奔跑 · Space 翻越 · C 蹲下 · E 长按互动</div>
     `;
 
     this.root.appendChild(layer);
 
     this.fxHit = layer.querySelector('.fx-hit');
     this.fxGas = layer.querySelector('.fx-gas');
-    this.fpvReticle = layer.querySelector('#fpv-reticle');
+    this.threatSvg = layer.querySelector('#fpv-threat-layer');
     this.hpFill = layer.querySelector('#hp-fill');
     this.hpVal = layer.querySelector('#hp-val');
     this.staminaFill = layer.querySelector('#stamina-fill');
@@ -429,7 +425,6 @@ export class HudController {
     this.tutorialCard = layer.querySelector('#tutorial-card');
     this.tutorialStepEl = layer.querySelector('#tutorial-step');
     this.tutorialTextEl = layer.querySelector('#tutorial-text');
-    this.cameraModeBtn = layer.querySelector('#btn-camera-mode');
     this.quickMuteBtn = layer.querySelector('#btn-quick-mute');
 
     layer.querySelector('#btn-dismiss-tutorial')?.addEventListener('click', () => {
@@ -443,9 +438,6 @@ export class HudController {
       layer.querySelector('#joystick-knob'),
     );
 
-    this.cameraModeBtn?.addEventListener('click', () => {
-      this.engine.toggleCameraMode();
-    });
     this.quickMuteBtn?.addEventListener('click', () => {
       const nextMuted = !this.engine.getSaveData().settings.muted;
       this.engine.setMuted(nextMuted);
@@ -504,13 +496,7 @@ export class HudController {
             : ''
         }
         <div class="setting-row">
-          <span>视角模式</span>
-          <button id="pause-cam-btn" class="btn btn-sm ${save.settings.cameraMode === 'first' ? 'btn-active' : ''}">
-            ${save.settings.cameraMode === 'first' ? '第一人称' : '第三人称'}
-          </button>
-        </div>
-        <div class="setting-row">
-          <span>视角晃动（防眩晕）</span>
+          <span>视角晃动（防眩晕 · 含奔跑视野/压弯）</span>
           <button id="pause-bob-btn" class="btn btn-sm ${save.settings.headBob ? 'btn-active' : ''}">
             ${save.settings.headBob ? '已开启' : '已关闭'}
           </button>
@@ -551,13 +537,6 @@ export class HudController {
     backdrop.querySelector('#pause-time-btn')?.addEventListener('click', (e) => {
       const next = this.engine.cycleOpenWorldTimeOfDay();
       (e.currentTarget as HTMLButtonElement).textContent = `${todLabel(next)} → 切换`;
-    });
-    backdrop.querySelector('#pause-cam-btn')?.addEventListener('click', (e) => {
-      const next = this.engine.getSaveData().settings.cameraMode === 'first' ? 'third' : 'first';
-      this.engine.setCameraMode(next);
-      const b = e.currentTarget as HTMLButtonElement;
-      b.textContent = next === 'first' ? '第一人称' : '第三人称';
-      b.classList.toggle('btn-active', next === 'first');
     });
     backdrop.querySelector('#pause-bob-btn')?.addEventListener('click', (e) => {
       const next = !this.engine.getSaveData().settings.headBob;
@@ -694,15 +673,31 @@ export class HudController {
       this.quickMuteBtn.classList.toggle('btn-active', snap.muted);
     }
 
-    if (snap.cameraMode !== this.lastCameraMode) {
-      this.lastCameraMode = snap.cameraMode;
-      const isFpv = snap.cameraMode === 'first';
-      if (this.cameraModeBtn) {
-        this.cameraModeBtn.textContent = isFpv ? '1P' : '3P';
-        this.cameraModeBtn.classList.toggle('btn-active', isFpv);
+    if (this.threatSvg) {
+      const arcs = snap.threatArcs ?? [];
+      let html = '';
+      if (snap.mode === 'playing' && arcs.length > 0) {
+        const cx = 100;
+        const cy = 100;
+        for (const a of arcs) {
+          const r = a.kind === 'objective' ? 88 : 78;
+          const span = a.kind === 'tank' ? 0.36 : a.kind === 'guard' ? 0.24 : 0.16;
+          // Screen-space angle: angleRad=0 is top (12 o'clock, -PI/2 in SVG polar)
+          const mid = a.angleRad - Math.PI / 2;
+          const x0 = (cx + Math.cos(mid - span) * r).toFixed(1);
+          const y0 = (cy + Math.sin(mid - span) * r).toFixed(1);
+          const x1 = (cx + Math.cos(mid + span) * r).toFixed(1);
+          const y1 = (cy + Math.sin(mid + span) * r).toFixed(1);
+          const color =
+            a.kind === 'tank' ? '#ff4a33' : a.kind === 'guard' ? '#f59e0b' : '#f0be59';
+          const sw = a.kind === 'objective' ? 2.5 : a.kind === 'tank' ? 4.5 : 3.2;
+          const op = (a.intensity * (a.kind === 'objective' ? 0.65 : 0.85)).toFixed(2);
+          html += `<path d="M ${x0} ${y0} A ${r} ${r} 0 0 1 ${x1} ${y1}" fill="none" stroke="${color}" stroke-width="${sw}" stroke-linecap="round" stroke-opacity="${op}" />`;
+        }
       }
-      if (this.fpvReticle) {
-        this.fpvReticle.style.display = isFpv ? 'block' : 'none';
+      if (html !== this.lastThreatHtml) {
+        this.lastThreatHtml = html;
+        this.threatSvg.innerHTML = html;
       }
     }
 
@@ -988,6 +983,14 @@ export class HudController {
         ctx.save();
         ctx.translate(px, pz);
         ctx.rotate(-(it.yaw ?? 0));
+        // Translucent FPV view-cone sector showing exact forward sightline
+        const coneLen = isOpenWorld ? 26 : 34;
+        ctx.fillStyle = 'rgba(240, 224, 180, 0.16)';
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.arc(0, 0, coneLen, -Math.PI / 2 - 0.65, -Math.PI / 2 + 0.65);
+        ctx.closePath();
+        ctx.fill();
         ctx.fillStyle = '#ffffff';
         ctx.beginPath();
         ctx.moveTo(0, -6);
