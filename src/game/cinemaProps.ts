@@ -5,69 +5,93 @@ function makeBarkTexture(): THREE.CanvasTexture {
   c.width = 256;
   c.height = 512;
   const ctx = c.getContext('2d')!;
-  ctx.fillStyle = '#473e36';
+  ctx.fillStyle = '#3f362f';
   ctx.fillRect(0, 0, 256, 512);
-  for (let i = 0; i < 480; i++) {
+  // Deep vertical bark furrows
+  for (let i = 0; i < 640; i++) {
     const x = Math.random() * 256;
     const y = Math.random() * 512;
-    const h = 18 + Math.random() * 64;
-    const w = 1 + Math.random() * 4;
-    const shade = 48 + Math.floor(Math.random() * 46);
-    ctx.fillStyle = `rgb(${shade}, ${Math.floor(shade * 0.88)}, ${Math.floor(shade * 0.74)})`;
+    const h = 24 + Math.random() * 78;
+    const w = 1.2 + Math.random() * 3.8;
+    const shade = 36 + Math.floor(Math.random() * 54);
+    ctx.fillStyle = `rgb(${shade}, ${Math.floor(shade * 0.87)}, ${Math.floor(shade * 0.72)})`;
     ctx.fillRect(x, y, w, h);
+  }
+  // Subtle horizontal bark lenticels & lichen flecks
+  for (let i = 0; i < 120; i++) {
+    const x = Math.random() * 256;
+    const y = Math.random() * 512;
+    ctx.fillStyle = i % 5 === 0 ? 'rgba(104, 112, 82, 0.25)' : 'rgba(26, 20, 16, 0.42)';
+    ctx.fillRect(x, y, 6 + Math.random() * 14, 1.5);
   }
   const tex = new THREE.CanvasTexture(c);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(1, 2);
+  tex.repeat.set(1, 2.2);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
 
-function makeFoliageClusterTexture(): THREE.CanvasTexture {
+function makeFoliageClusterTexture(species: 'scholar' | 'ginkgo'): THREE.CanvasTexture {
   const c = document.createElement('canvas');
   c.width = 256;
   c.height = 256;
   const ctx = c.getContext('2d')!;
   ctx.clearRect(0, 0, 256, 256);
 
-  // Draw twig stems from center bottom outward
-  ctx.strokeStyle = '#3b3326';
-  ctx.lineWidth = 3;
+  // Branching twigs radiating from stem bottom
+  ctx.strokeStyle = species === 'ginkgo' ? '#4a3d2b' : '#352e23';
+  ctx.lineWidth = 3.2;
   ctx.beginPath();
-  ctx.moveTo(128, 240);
-  ctx.quadraticCurveTo(124, 150, 128, 52);
-  ctx.moveTo(126, 175);
-  ctx.lineTo(66, 118);
-  ctx.moveTo(126, 165);
-  ctx.lineTo(192, 112);
+  ctx.moveTo(128, 242);
+  ctx.quadraticCurveTo(123, 152, 128, 48);
+  ctx.moveTo(126, 178);
+  ctx.lineTo(62, 112);
+  ctx.moveTo(126, 168);
+  ctx.lineTo(196, 108);
+  ctx.moveTo(127, 124);
+  ctx.lineTo(80, 68);
+  ctx.moveTo(127, 120);
+  ctx.lineTo(176, 72);
   ctx.stroke();
 
-  // Layered realistic oval Sophora/Scholar-tree leaves with subtle color variation
-  const leafPalette = ['#314c2b', '#3f6132', '#4c7138', '#5b823f', '#6d9148', '#2a4226'];
-  for (let i = 0; i < 62; i++) {
+  const palette =
+    species === 'ginkgo'
+      ? ['#536b2c', '#698033', '#7f9337', '#95a13d', '#445925', '#a9ad47']
+      : ['#263f22', '#33542a', '#426632', '#527939', '#618841', '#21351e'];
+
+  const leafCount = species === 'ginkgo' ? 68 : 76;
+  for (let i = 0; i < leafCount; i++) {
     const angle = Math.random() * Math.PI * 2;
-    const rad = Math.pow(Math.random(), 0.72) * 96;
+    const rad = Math.pow(Math.random(), 0.68) * 102;
     const lx = 128 + Math.cos(angle) * rad;
-    const ly = 124 + Math.sin(angle) * rad * 0.88;
-    const rx = 12 + Math.random() * 14;
-    const ry = 6 + Math.random() * 8;
+    const ly = 122 + Math.sin(angle) * rad * 0.9;
     const rot = Math.random() * Math.PI * 2;
 
     ctx.save();
     ctx.translate(lx, ly);
     ctx.rotate(rot);
-    ctx.fillStyle = leafPalette[i % leafPalette.length];
-    ctx.beginPath();
-    ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
-    ctx.fill();
-    // Subtle sunlit midrib highlight
-    ctx.strokeStyle = 'rgba(182, 204, 118, 0.25)';
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(-rx * 0.7, 0);
-    ctx.lineTo(rx * 0.7, 0);
-    ctx.stroke();
+    ctx.fillStyle = palette[i % palette.length];
+    if (species === 'ginkgo') {
+      // Fan-shaped Ginkgo silhouette
+      ctx.beginPath();
+      ctx.moveTo(0, 12);
+      ctx.arc(0, 10, 17 + Math.random() * 6, -Math.PI * 0.85, -Math.PI * 0.15);
+      ctx.closePath();
+      ctx.fill();
+    } else {
+      const rx = 12 + Math.random() * 14;
+      const ry = 6 + Math.random() * 8;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(186, 210, 122, 0.28)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(-rx * 0.72, 0);
+      ctx.lineTo(rx * 0.72, 0);
+      ctx.stroke();
+    }
     ctx.restore();
   }
 
@@ -77,31 +101,58 @@ function makeFoliageClusterTexture(): THREE.CanvasTexture {
 }
 
 export interface RealisticTreeResources {
-  createTree: (seed: number, scale: number) => THREE.Group;
+  createTree: (seed: number, scale: number, withStonePit?: boolean) => THREE.Group;
+  updateSway: (timeSec: number) => void;
   dispose: () => void;
 }
 
 /**
- * Generates realistic multi-branched Beijing scholar trees (Sophora japonica style)
- * with curved tapered trunks, forked primary/secondary limbs, PBR bark, and
- * alpha-tested layered foliage frond cards instead of lollipop spheres.
+ * Generates lush, organic Beijing avenue trees (alternating Sophora Scholar Trees
+ * & warm-edged Ginkgo Trees) with curved TubeGeometry trunks, multi-level forked
+ * limbs, textured bark, alpha-tested layered foliage cards, granite tree pits,
+ * and gentle wind canopy sway.
  */
 export function createRealisticTreeFactory(): RealisticTreeResources {
   const barkTex = makeBarkTexture();
-  const leafTex = makeFoliageClusterTexture();
+  const scholarTex = makeFoliageClusterTexture('scholar');
+  const ginkgoTex = makeFoliageClusterTexture('ginkgo');
+
   const barkMat = new THREE.MeshStandardMaterial({
     map: barkTex,
     roughness: 0.94,
     metalness: 0.02,
   });
-  const leafMat = new THREE.MeshStandardMaterial({
-    map: leafTex,
-    alphaTest: 0.42,
+  const scholarMat = new THREE.MeshStandardMaterial({
+    map: scholarTex,
+    alphaTest: 0.4,
     side: THREE.DoubleSide,
-    roughness: 0.76,
+    roughness: 0.74,
     metalness: 0.02,
   });
-  const cardGeo = new THREE.PlaneGeometry(2.35, 2.35);
+  const ginkgoMat = new THREE.MeshStandardMaterial({
+    map: ginkgoTex,
+    alphaTest: 0.4,
+    side: THREE.DoubleSide,
+    roughness: 0.72,
+    metalness: 0.03,
+  });
+  const pitCurbMat = new THREE.MeshStandardMaterial({
+    color: 0x8e8980,
+    roughness: 0.85,
+    metalness: 0.04,
+  });
+  const pitSoilMat = new THREE.MeshStandardMaterial({
+    color: 0x332b23,
+    roughness: 0.98,
+    metalness: 0.01,
+  });
+
+  const cardGeo = new THREE.PlaneGeometry(2.5, 2.5);
+  const pitSoilGeo = new THREE.PlaneGeometry(1.9, 1.9);
+  const pitSideGeoH = new THREE.BoxGeometry(2.26, 0.22, 0.18);
+  const pitSideGeoV = new THREE.BoxGeometry(0.18, 0.22, 1.9);
+
+  const canopyRefs: Array<{ group: THREE.Group; phase: number }> = [];
 
   const pseudoRand = (s: number) => {
     const x = Math.sin(s * 127.1 + 311.7) * 43758.5453;
@@ -126,91 +177,141 @@ export function createRealisticTreeFactory(): RealisticTreeResources {
     return mesh;
   };
 
-  const createTree = (seed: number, scale = 1): THREE.Group => {
+  const createTree = (seed: number, scale = 1, withStonePit = true): THREE.Group => {
     const group = new THREE.Group();
-    const leanX = (pseudoRand(seed + 1) - 0.5) * 0.4;
-    const leanZ = (pseudoRand(seed + 2) - 0.5) * 0.4;
-    const trunkTop = new THREE.Vector3(leanX, 3.1 + pseudoRand(seed + 3) * 0.5, leanZ);
-    const rootPt = new THREE.Vector3(0, -0.05, 0);
-    group.add(buildBranch(rootPt, trunkTop, 0.34, 0.21, 8));
+    const isGinkgo = seed % 3 === 0;
+    const leafMat = isGinkgo ? ginkgoMat : scholarMat;
 
-    // Root flare collar so trunk seats firmly on stone paving
-    const flare = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.46, 0.5, 8), barkMat);
-    flare.position.set(0, 0.2, 0);
+    // Granite stone tree-pit border + dark soil bed seated firmly on paving
+    if (withStonePit) {
+      const soil = new THREE.Mesh(pitSoilGeo, pitSoilMat);
+      soil.rotation.x = -Math.PI / 2;
+      soil.position.y = 0.032;
+      soil.receiveShadow = true;
+      const nBar = new THREE.Mesh(pitSideGeoH, pitCurbMat);
+      nBar.position.set(0, 0.11, -1.04);
+      const sBar = nBar.clone();
+      sBar.position.z = 1.04;
+      const wBar = new THREE.Mesh(pitSideGeoV, pitCurbMat);
+      wBar.position.set(-1.04, 0.11, 0);
+      const eBar = wBar.clone();
+      eBar.position.x = 1.04;
+      group.add(soil, nBar, sBar, wBar, eBar);
+    }
+
+    // Organic curved trunk via CatmullRomCurve3 + TubeGeometry
+    const leanX = (pseudoRand(seed + 1) - 0.5) * 0.55;
+    const leanZ = (pseudoRand(seed + 2) - 0.5) * 0.55;
+    const trunkH = 3.25 + pseudoRand(seed + 3) * 0.65;
+    const trunkCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0, -0.05, 0),
+      new THREE.Vector3(leanX * 0.25, trunkH * 0.35, -leanZ * 0.2),
+      new THREE.Vector3(leanX * 0.72, trunkH * 0.72, leanZ * 0.55),
+      new THREE.Vector3(leanX, trunkH, leanZ),
+    ]);
+    const trunkGeo = new THREE.TubeGeometry(trunkCurve, 8, 0.27, 8, false);
+    const trunk = new THREE.Mesh(trunkGeo, barkMat);
+    trunk.castShadow = true;
+    trunk.receiveShadow = true;
+    group.add(trunk);
+
+    // Flared root buttresses at base
+    const flare = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.48, 0.58, 9), barkMat);
+    flare.position.set(0, 0.24, 0);
     flare.receiveShadow = true;
     group.add(flare);
+
+    const trunkTop = new THREE.Vector3(leanX, trunkH, leanZ);
+    const canopy = new THREE.Group();
+    canopy.position.copy(trunkTop);
+    group.add(canopy);
+    canopyRefs.push({ group: canopy, phase: seed * 0.37 });
 
     const branchCount = 5;
     for (let i = 0; i < branchCount; i++) {
       const ang = (i / branchCount) * Math.PI * 2 + (pseudoRand(seed + i * 7) - 0.5) * 0.55;
-      const spread = 1.45 + pseudoRand(seed + i * 11) * 1.1;
-      const rise = 2.0 + pseudoRand(seed + i * 13) * 1.4;
+      const spread = 1.55 + pseudoRand(seed + i * 11) * 1.15;
+      const rise = 2.0 + pseudoRand(seed + i * 13) * 1.45;
+      const startLocal = new THREE.Vector3(0, -0.22, 0);
       const mid = new THREE.Vector3(
-        trunkTop.x + Math.cos(ang) * spread * 0.65,
-        trunkTop.y + rise * 0.62,
-        trunkTop.z + Math.sin(ang) * spread * 0.65,
+        Math.cos(ang) * spread * 0.65,
+        rise * 0.64,
+        Math.sin(ang) * spread * 0.65,
       );
-      group.add(buildBranch(trunkTop.clone().add(new THREE.Vector3(0, -0.25, 0)), mid, 0.16, 0.08, 6));
+      canopy.add(buildBranch(startLocal, mid, 0.16, 0.08, 6));
 
-      // Two secondary sub-limbs per main bough
       for (let sub = 0; sub < 2; sub++) {
-        const sAng = ang + (sub === 0 ? -0.45 : 0.45) + (pseudoRand(seed + i * 19 + sub) - 0.5) * 0.3;
+        const sAng = ang + (sub === 0 ? -0.48 : 0.48) + (pseudoRand(seed + i * 19 + sub) - 0.5) * 0.3;
         const tip = new THREE.Vector3(
-          mid.x + Math.cos(sAng) * (0.95 + pseudoRand(seed + i * 23 + sub) * 0.7),
-          mid.y + 0.85 + pseudoRand(seed + i * 29 + sub) * 0.8,
-          mid.z + Math.sin(sAng) * (0.95 + pseudoRand(seed + i * 31 + sub) * 0.7),
+          mid.x + Math.cos(sAng) * (1.0 + pseudoRand(seed + i * 23 + sub) * 0.72),
+          mid.y + 0.9 + pseudoRand(seed + i * 29 + sub) * 0.85,
+          mid.z + Math.sin(sAng) * (1.0 + pseudoRand(seed + i * 31 + sub) * 0.72),
         );
-        group.add(buildBranch(mid, tip, 0.08, 0.035, 5));
+        canopy.add(buildBranch(mid, tip, 0.08, 0.032, 5));
 
-        // Layered crossed foliage frond cards oriented naturally around each twig tip
         for (let k = 0; k < 3; k++) {
           const card = new THREE.Mesh(cardGeo, leafMat);
           card.position.set(
-            tip.x + (pseudoRand(seed + i * 37 + sub * 11 + k) - 0.5) * 0.85,
-            tip.y + (pseudoRand(seed + i * 41 + sub * 13 + k) - 0.3) * 0.65,
-            tip.z + (pseudoRand(seed + i * 43 + sub * 17 + k) - 0.5) * 0.85,
+            tip.x + (pseudoRand(seed + i * 37 + sub * 11 + k) - 0.5) * 0.9,
+            tip.y + (pseudoRand(seed + i * 41 + sub * 13 + k) - 0.25) * 0.7,
+            tip.z + (pseudoRand(seed + i * 43 + sub * 17 + k) - 0.5) * 0.9,
           );
           card.rotation.set(
-            (pseudoRand(seed + k * 7 + i) - 0.5) * 0.9,
+            (pseudoRand(seed + k * 7 + i) - 0.5) * 0.92,
             (k / 3) * Math.PI + pseudoRand(seed + i * 53 + sub) * Math.PI,
-            (pseudoRand(seed + k * 13 + sub) - 0.5) * 0.6,
+            (pseudoRand(seed + k * 13 + sub) - 0.5) * 0.62,
           );
-          const s = 0.85 + pseudoRand(seed + i * 59 + k * 3) * 0.45;
+          const s = 0.88 + pseudoRand(seed + i * 59 + k * 3) * 0.48;
           card.scale.setScalar(s);
-          group.add(card);
+          canopy.add(card);
         }
       }
     }
 
-    // Crown apex foliage cards to fill overhead silhouette
-    for (let k = 0; k < 5; k++) {
+    // Lush crown apex foliage clusters
+    for (let k = 0; k < 6; k++) {
       const card = new THREE.Mesh(cardGeo, leafMat);
       card.position.set(
-        trunkTop.x + (pseudoRand(seed + k * 19 + 99) - 0.5) * 1.4,
-        trunkTop.y + 3.15 + pseudoRand(seed + k * 23 + 99) * 1.0,
-        trunkTop.z + (pseudoRand(seed + k * 29 + 99) - 0.5) * 1.4,
+        (pseudoRand(seed + k * 19 + 99) - 0.5) * 1.6,
+        3.25 + pseudoRand(seed + k * 23 + 99) * 1.1,
+        (pseudoRand(seed + k * 29 + 99) - 0.5) * 1.6,
       );
       card.rotation.set(
-        -0.45 + (pseudoRand(seed + k * 31) - 0.5) * 0.5,
-        (k / 5) * Math.PI * 2,
+        -0.42 + (pseudoRand(seed + k * 31) - 0.5) * 0.5,
+        (k / 6) * Math.PI * 2,
         (pseudoRand(seed + k * 37) - 0.5) * 0.5,
       );
-      card.scale.setScalar(1.05 + pseudoRand(seed + k * 41) * 0.35);
-      group.add(card);
+      card.scale.setScalar(1.08 + pseudoRand(seed + k * 41) * 0.36);
+      canopy.add(card);
     }
 
     group.scale.setScalar(scale);
     return group;
   };
 
+  const updateSway = (timeSec: number) => {
+    for (const c of canopyRefs) {
+      c.group.rotation.z = Math.sin(timeSec * 1.05 + c.phase) * 0.018;
+      c.group.rotation.x = Math.cos(timeSec * 0.82 + c.phase * 1.3) * 0.012;
+    }
+  };
+
   return {
     createTree,
+    updateSway,
     dispose() {
       barkTex.dispose();
-      leafTex.dispose();
+      scholarTex.dispose();
+      ginkgoTex.dispose();
       barkMat.dispose();
-      leafMat.dispose();
+      scholarMat.dispose();
+      ginkgoMat.dispose();
+      pitCurbMat.dispose();
+      pitSoilMat.dispose();
       cardGeo.dispose();
+      pitSoilGeo.dispose();
+      pitSideGeoH.dispose();
+      pitSideGeoV.dispose();
     },
   };
 }

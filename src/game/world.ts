@@ -20,7 +20,7 @@ import {
 } from './pbrLoader.ts';
 import { type Batch2PropHandles, loadBatch2WorldProps } from './worldProps.ts';
 import { buildOpenWorldLayer } from './openWorldBuilder.ts';
-import { type CinemaHdriSet, streamCinemaPack } from './cinemaAssets.ts';
+import { type CinemaHdriSet, ensureCinemaHdri, streamCinemaPack } from './cinemaAssets.ts';
 import { isSoftwareWebGL } from './cinemaPost.ts';
 import { createWetRoadPuddles } from './wetRoad.ts';
 
@@ -398,28 +398,73 @@ export function buildWorld(
     } else if (box.kind === 'gatehouse') {
       const baseBox: Aabb2D = { ...box, height: 8.8 };
       root.add(createTiledBox(baseBox, redWallMat));
-      const archMat = new THREE.MeshStandardMaterial({ color: 0x1d1110, roughness: 0.94 });
+      const archMat = new THREE.MeshStandardMaterial({ color: 0x1a0e0d, roughness: 0.94 });
+      const lanternMat = new THREE.MeshStandardMaterial({
+        color: 0xb8241d,
+        emissive: 0x5c1808,
+        emissiveIntensity: 0.65,
+        roughness: 0.55,
+      });
+      const czGate = (box.minZ + box.maxZ) / 2;
+
       for (const ax of [-8.5, 0, 8.5]) {
-        const arch = new THREE.Mesh(new THREE.BoxGeometry(4.0, 5.2, 0.8), archMat);
-        arch.position.set(ax, 2.6, box.maxZ + 0.05);
-        root.add(arch);
-        // Arch stone surround
-        const frame = new THREE.Mesh(new THREE.BoxGeometry(4.5, 0.45, 0.9), marbleMat);
-        frame.position.set(ax, 5.3, box.maxZ + 0.12);
-        root.add(frame);
-        // Subtle warm interior lantern glow
-        const glow = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 1.0), gateGlowMat);
-        glow.position.set(ax, 4.4, box.maxZ + 0.46);
+        // Recessed rectangular tunnel base + true semicircular vaulted arch top
+        const tunnelBase = new THREE.Mesh(new THREE.BoxGeometry(3.8, 3.6, 0.92), archMat);
+        tunnelBase.position.set(ax, 1.8, box.maxZ + 0.04);
+        const vault = new THREE.Mesh(
+          new THREE.CylinderGeometry(1.9, 1.9, 0.92, 16, 1, false, -Math.PI / 2, Math.PI),
+          archMat,
+        );
+        vault.rotation.x = -Math.PI / 2;
+        vault.position.set(ax, 3.6, box.maxZ + 0.04);
+
+        // Curved white marble archivolt surround & keystone
+        const ring = new THREE.Mesh(
+          new THREE.TorusGeometry(2.05, 0.22, 8, 20, Math.PI),
+          marbleMat,
+        );
+        ring.position.set(ax, 3.6, box.maxZ + 0.44);
+        const keystone = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.64, 0.48), marbleMat);
+        keystone.position.set(ax, 5.75, box.maxZ + 0.46);
+        const jambL = new THREE.Mesh(new THREE.BoxGeometry(0.36, 3.65, 0.46), marbleMat);
+        jambL.position.set(ax - 2.04, 1.82, box.maxZ + 0.44);
+        const jambR = jambL.clone();
+        jambR.position.x = ax + 2.04;
+
+        // Warm interior tunnel lantern glow
+        const glow = new THREE.Mesh(new THREE.PlaneGeometry(2.8, 0.85), gateGlowMat);
+        glow.position.set(ax, 4.15, box.maxZ + 0.52);
         gateGlows.push(glow);
-        root.add(glow);
+        root.add(tunnelBase, vault, ring, keystone, jambL, jambR, glow);
       }
 
-      // White marble Jinshui-inspired balustrade & ceremonial bridge slabs across front apron
-      const rail = new THREE.Mesh(new THREE.BoxGeometry(36, 0.92, 0.45), marbleMat);
-      rail.position.set(0, 0.46, box.maxZ + 3.1);
-      root.add(rail);
+      // Abstract ornamental crimson-gold medallion plaque frame above center arch
+      const plaqueFrame = new THREE.Mesh(new THREE.BoxGeometry(3.2, 3.6, 0.22), goldTileMat);
+      plaqueFrame.position.set(0, 6.9, box.maxZ + 0.22);
+      const plaqueInner = new THREE.Mesh(
+        new THREE.BoxGeometry(2.75, 3.15, 0.24),
+        new THREE.MeshStandardMaterial({ color: 0x7e1e1a, roughness: 0.68, metalness: 0.14 }),
+      );
+      plaqueInner.position.set(0, 6.9, box.maxZ + 0.26);
+      const plaqueRing = new THREE.Mesh(new THREE.TorusGeometry(0.95, 0.12, 8, 20), goldTileMat);
+      plaqueRing.position.set(0, 6.9, box.maxZ + 0.42);
+      root.add(plaqueFrame, plaqueInner, plaqueRing);
+
+      // White marble Jinshui-inspired balustrade with carved square posts & bridge curb
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(36, 0.72, 0.42), marbleMat);
+      rail.position.set(0, 0.36, box.maxZ + 3.1);
+      const railCap = new THREE.Mesh(new THREE.BoxGeometry(36.4, 0.16, 0.56), marbleMat);
+      railCap.position.set(0, 0.8, box.maxZ + 3.1);
+      root.add(rail, railCap);
+      for (let px = -17.5; px <= 17.5; px += 2.5) {
+        const post = new THREE.Mesh(new THREE.BoxGeometry(0.32, 1.18, 0.32), marbleMat);
+        post.position.set(px, 0.59, box.maxZ + 3.1);
+        const finial = new THREE.Mesh(new THREE.SphereGeometry(0.18, 8, 6), marbleMat);
+        finial.position.set(px, 1.24, box.maxZ + 3.1);
+        root.add(post, finial);
+      }
+
       for (const hx of [-13.5, 13.5]) {
-        // Ceremonial Huabiao column silhouette
         const col = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.56, 7.6, 10), marbleMat);
         col.position.set(hx, 3.8, box.maxZ + 3.5);
         col.castShadow = true;
@@ -431,37 +476,61 @@ export function buildWorld(
         fallback.huabiao.push(base, col, cap);
       }
 
-      // Upper pavilion hall with green-gold bracket frieze & tiered hipped roof eaves
+      // Upper pavilion hall with green-gold bracket frieze & tiered swept hipped roof eaves
       const upper = new THREE.Mesh(new THREE.BoxGeometry(30, 5.4, 8.2), redWallMat);
-      upper.position.set(0, 11.4, (box.minZ + box.maxZ) / 2);
+      upper.position.set(0, 11.4, czGate);
       upper.castShadow = true;
       root.add(upper);
 
-      const frieze = new THREE.Mesh(new THREE.BoxGeometry(31.2, 0.95, 8.8), friezeMat);
-      frieze.position.set(0, 14.0, (box.minZ + box.maxZ) / 2);
+      const frieze = new THREE.Mesh(new THREE.BoxGeometry(31.4, 0.96, 8.9), friezeMat);
+      frieze.position.set(0, 14.0, czGate);
       root.add(frieze);
 
-      const lowerEave = new THREE.Mesh(new THREE.BoxGeometry(36, 1.15, 12.2), goldTileMat);
-      lowerEave.position.set(0, 10.4, (box.minZ + box.maxZ) / 2);
-      const upperSlope = new THREE.Mesh(new THREE.ConeGeometry(22, 4.4, 4), goldTileMat);
+      const lowerEave = new THREE.Mesh(new THREE.BoxGeometry(36.4, 1.05, 12.6), goldTileMat);
+      lowerEave.position.set(0, 10.42, czGate);
+      const upperSlope = new THREE.Mesh(new THREE.ConeGeometry(22.4, 4.5, 4), goldTileMat);
       upperSlope.rotation.y = Math.PI / 4;
-      upperSlope.scale.set(1.26, 0.9, 0.44);
-      upperSlope.position.set(0, 16.5, (box.minZ + box.maxZ) / 2);
-      const ridge = new THREE.Mesh(new THREE.BoxGeometry(24, 0.62, 1.15), goldTileMat);
-      ridge.position.set(0, 18.2, (box.minZ + box.maxZ) / 2);
+      upperSlope.scale.set(1.28, 0.9, 0.46);
+      upperSlope.position.set(0, 16.55, czGate);
+      const ridge = new THREE.Mesh(new THREE.BoxGeometry(24.4, 0.65, 1.18), goldTileMat);
+      ridge.position.set(0, 18.25, czGate);
       root.add(lowerEave, upperSlope, ridge);
 
-      // Eave lanterns glow band
+      // Swept upturned corner eaves (飞檐翘角) & ridge end ornaments (鸱吻剪影)
+      for (const sx of [-1, 1]) {
+        const chiwen = new THREE.Mesh(new THREE.ConeGeometry(0.58, 1.45, 5), goldTileMat);
+        chiwen.position.set(sx * 12.1, 19.05, czGate);
+        chiwen.rotation.z = -sx * 0.25;
+        root.add(chiwen);
+
+        for (const sz of [-1, 1]) {
+          const tipLow = new THREE.Mesh(new THREE.ConeGeometry(0.85, 2.4, 4), goldTileMat);
+          tipLow.position.set(sx * 18.5, 10.95, czGate + sz * 6.4);
+          tipLow.rotation.set(sz * 0.45, Math.PI / 4, -sx * 0.62);
+          const tipHi = new THREE.Mesh(new THREE.ConeGeometry(0.75, 2.1, 4), goldTileMat);
+          tipHi.position.set(sx * 16.9, 15.1, czGate + sz * 5.2);
+          tipHi.rotation.set(sz * 0.45, Math.PI / 4, -sx * 0.62);
+          root.add(tipLow, tipHi);
+        }
+      }
+
+      // Eave lanterns & warm glow band
       const eaveGlow = new THREE.Mesh(new THREE.PlaneGeometry(26, 0.42), gateGlowMat);
       eaveGlow.position.set(0, 13.5, box.maxZ + 0.52);
       gateGlows.push(eaveGlow);
       root.add(eaveGlow);
 
-      const pillarGeo = new THREE.CylinderGeometry(0.32, 0.36, 4.9, 10);
+      const pillarGeo = new THREE.CylinderGeometry(0.32, 0.36, 4.9, 12);
       for (let px = -12; px <= 12; px += 4) {
         const p = new THREE.Mesh(pillarGeo, redWallMat);
         p.position.set(px, 11.1, box.maxZ + 0.55);
         root.add(p);
+        if (Math.abs(px) <= 8) {
+          const lan = new THREE.Mesh(new THREE.SphereGeometry(0.46, 10, 8), lanternMat);
+          lan.scale.set(1.0, 0.78, 1.0);
+          lan.position.set(px + 2, 13.1, box.maxZ + 0.85);
+          root.add(lan);
+        }
       }
     } else if (box.kind === 'memorial_hall') {
       root.add(createTiledBox(box, graniteMat));
@@ -542,6 +611,31 @@ export function buildWorld(
         sill.position.set(wx, 3.42, zFace);
         root.add(win, mullV, mullH, sill);
       }
+
+      // Grand north stepped entrance staircase with marble cheek walls & bronze terrace lamps
+      for (let st = 0; st < 5; st++) {
+        const step = new THREE.Mesh(
+          new THREE.BoxGeometry(11.6, 0.34, 0.56),
+          graniteMat,
+        );
+        step.position.set(0, 0.17 + st * 0.31, box.minZ - 2.6 + st * 0.48);
+        step.receiveShadow = true;
+        root.add(step);
+      }
+      for (const side of [-1, 1]) {
+        const cheek = new THREE.Mesh(new THREE.BoxGeometry(0.65, 1.4, 2.7), marbleMat);
+        cheek.position.set(side * 6.1, 0.7, box.minZ - 1.5);
+        const capBall = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.45, 0.75), frameMat);
+        capBall.position.set(side * 6.1, 1.62, box.minZ - 2.55);
+        root.add(cheek, capBall);
+      }
+      // Subtle marble balustrade posts along plinth terrace corners
+      for (let bx = -25.8; bx <= 25.8; bx += 4.3) {
+        if (Math.abs(bx) < 6.4) continue;
+        const post = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.88, 0.32), marbleMat);
+        post.position.set(bx, 2.15, box.minZ - 0.92);
+        root.add(post);
+      }
     } else if (box.kind === 'monument') {
       const step1 = new THREE.Mesh(new THREE.BoxGeometry(15.2, 0.72, 15.2), marbleMat);
       step1.position.set(0, 0.36, 16.8);
@@ -576,25 +670,67 @@ export function buildWorld(
       }
       root.add(step1, step2, plinth, collar, obelisk, cap);
     } else if (box.kind === 'hutong') {
+      const hw = box.maxX - box.minX;
+      const hd = box.maxZ - box.minZ;
+      const hcx = (box.minX + box.maxX) / 2;
+      const hcz = (box.minZ + box.maxZ) / 2;
       root.add(createTiledBox(box, hutongMat));
-      const roof = new THREE.Mesh(
-        new THREE.BoxGeometry(box.maxX - box.minX + 0.7, 0.9, box.maxZ - box.minZ + 0.7),
+
+      // Pitched grey-tile Beijing courtyard roof with overhanging eaves & ridge beam
+      const baseEave = new THREE.Mesh(
+        new THREE.BoxGeometry(hw + 0.85, 0.36, hd + 0.85),
         roofDarkMat,
       );
-      roof.position.set((box.minX + box.maxX) / 2, box.height + 0.45, (box.minZ + box.maxZ) / 2);
-      roof.castShadow = true;
-      root.add(roof);
+      baseEave.position.set(hcx, box.height + 0.18, hcz);
+      baseEave.castShadow = true;
+      const slope = new THREE.Mesh(
+        new THREE.ConeGeometry(Math.max(hw, hd) * 0.64, 2.15, 4),
+        roofDarkMat,
+      );
+      slope.rotation.y = Math.PI / 4;
+      slope.scale.set((hw + 0.95) / Math.max(hw, hd), 0.95, (hd + 0.95) / Math.max(hw, hd));
+      slope.position.set(hcx, box.height + 1.24, hcz);
+      slope.castShadow = true;
       const ridgeBeam = new THREE.Mesh(
-        new THREE.BoxGeometry(Math.max(1.5, box.maxX - box.minX - 1.2), 0.35, 0.6),
+        new THREE.BoxGeometry(hw >= hd ? Math.max(1.5, hw * 0.56) : 0.44, 0.34, hd > hw ? Math.max(1.5, hd * 0.56) : 0.44),
         roofDarkMat,
       );
-      ridgeBeam.position.set((box.minX + box.maxX) / 2, box.height + 1.0, (box.minZ + box.maxZ) / 2);
-      root.add(ridgeBeam);
-      const doorMat = new THREE.MeshStandardMaterial({ color: 0x62221a, roughness: 0.85 });
+      ridgeBeam.position.set(hcx, box.height + 2.22, hcz);
+      root.add(baseEave, slope, ridgeBeam);
+
+      // Doorway canopy, carved stone drum piers & framed lattice windows facing the square
+      const doorMat = new THREE.MeshStandardMaterial({ color: 0x6c241b, roughness: 0.82 });
+      const winGlassMat = new THREE.MeshStandardMaterial({ color: 0x222c36, roughness: 0.16, metalness: 0.72 });
+      const trimWoodMat = new THREE.MeshStandardMaterial({ color: 0x4b3324, roughness: 0.85 });
+      const dirSign = box.minX < 0 ? 1 : -1;
       const faceX = box.minX < 0 ? box.maxX + 0.08 : box.minX - 0.08;
-      const door = new THREE.Mesh(new THREE.BoxGeometry(0.16, 2.35, 1.55), doorMat);
-      door.position.set(faceX, 1.18, (box.minZ + box.maxZ) / 2);
-      root.add(door);
+      const door = new THREE.Mesh(new THREE.BoxGeometry(0.16, 2.4, 1.58), doorMat);
+      door.position.set(faceX, 1.2, hcz);
+      const canopy = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.24, 2.4), roofDarkMat);
+      canopy.position.set(faceX + dirSign * 0.3, 2.68, hcz);
+      const lintel = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.26, 2.05), marbleMat);
+      lintel.position.set(faceX, 2.44, hcz);
+      root.add(door, canopy, lintel);
+      for (const pz of [-1.02, 1.02]) {
+        const pier = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.72, 0.34), marbleMat);
+        pier.position.set(faceX + dirSign * 0.18, 0.36, hcz + pz);
+        root.add(pier);
+      }
+      // Side lattice windows along the hutong street facade
+      for (const offZ of [-hd * 0.28, hd * 0.28]) {
+        if (Math.abs(offZ) < 1.8) continue;
+        const wx = faceX;
+        const wz = hcz + offZ;
+        const pane = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.35, 1.5), winGlassMat);
+        pane.position.set(wx, 2.2, wz);
+        const mullV = new THREE.Mesh(new THREE.BoxGeometry(0.2, 1.46, 0.1), trimWoodMat);
+        mullV.position.set(wx, 2.2, wz);
+        const mullH = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.1, 1.6), trimWoodMat);
+        mullH.position.set(wx, 2.28, wz);
+        const sill = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.16, 1.75), marbleMat);
+        sill.position.set(wx, 1.48, wz);
+        root.add(pane, mullV, mullH, sill);
+      }
     } else if (box.kind === 'camp_tent') {
       const tentGroup = new THREE.Group();
       const cx = (box.minX + box.maxX) / 2;
@@ -980,17 +1116,23 @@ export function buildWorld(
   let currentTier: QualityTier = 'high';
   let glbCrowd: CrowdGlbCluster | null = null;
   let extraPropsGroup: THREE.Group | null = null;
+  let treeSwayUpdater: ((timeSec: number) => void) | null = null;
 
   upgradeMaterialsWithWebp(pbrTargets, true);
-  void loadGlbCrowdClusters(crowdBaseTransforms, root, (cluster) => {
-    glbCrowd = cluster;
-    glbCrowd.root.visible = true;
-    crowdInstancedMesh.visible = false;
-    crowdLegsInst.visible = false;
-    crowdHeadsInst.visible = false;
-    crowdHairInst.visible = false;
-    crowdShadowInst.visible = false;
-  });
+  void loadGlbCrowdClusters(
+    crowdBaseTransforms,
+    root,
+    (cluster) => {
+      glbCrowd = cluster;
+      glbCrowd.root.visible = true;
+      crowdInstancedMesh.visible = false;
+      crowdLegsInst.visible = false;
+      crowdHeadsInst.visible = false;
+      crowdHairInst.visible = false;
+      crowdShadowInst.visible = false;
+    },
+    textures.contactShadow,
+  );
 
   void loadBatch2WorldProps(
     root,
@@ -999,6 +1141,9 @@ export function buildWorld(
     lampPositions,
     fallback,
     textures.contactShadow,
+    (fn) => {
+      treeSwayUpdater = fn;
+    },
   ).then((grp) => {
     extraPropsGroup = grp;
     extraPropsGroup.visible = currentTier !== 'low';
@@ -1008,7 +1153,27 @@ export function buildWorld(
   let crowdAccumDt = 0;
   const updateCrowdSway = (time: number, dt = 0.016) => {
     wetRoad.update(time);
+    treeSwayUpdater?.(time);
     if (glbCrowd && glbCrowd.root.visible) {
+      for (const w of glbCrowd.walkers) {
+        const len = Math.max(1, Math.hypot(w.x1 - w.x0, w.z1 - w.z0));
+        w.progress += ((w.speed * dt) / len) * w.dir;
+        if (w.progress >= 1) {
+          w.progress = 1;
+          w.dir = -1;
+        } else if (w.progress <= 0) {
+          w.progress = 0;
+          w.dir = 1;
+        }
+        w.obj.position.set(
+          THREE.MathUtils.lerp(w.x0, w.x1, w.progress),
+          0,
+          THREE.MathUtils.lerp(w.z0, w.z1, w.progress),
+        );
+        const dx = (w.x1 - w.x0) * w.dir;
+        const dz = (w.z1 - w.z0) * w.dir;
+        w.obj.rotation.y = Math.atan2(dx, dz);
+      }
       crowdAccumDt += dt;
       crowdSkip = !crowdSkip;
       if (!crowdSkip) {
@@ -1100,6 +1265,14 @@ export function buildWorld(
       applyEnvFromEquirect(hdr ? 'hdr-morning' : 'eq-morning', bgTex, 0x5c89b8, 0xd8cbb6, 0x5c564a);
     } else if (tod === 'dusk') {
       const hdr = cinemaHdrs.dusk;
+      if (!hdr) {
+        void ensureCinemaHdri('dusk').then((tex) => {
+          if (tex) {
+            cinemaHdrs.dusk = tex;
+            if (lastTod === 'dusk') applyTimeOfDay('dusk', lastBlackout);
+          }
+        });
+      }
       const bgTex = hdr ?? skyboxes.dusk;
       if (bgTex) {
         scene.background = bgTex;
@@ -1134,6 +1307,14 @@ export function buildWorld(
       applyEnvFromEquirect(hdr ? 'hdr-dusk' : 'eq-dusk', bgTex, 0x37415c, 0xcc8858, 0x38302a);
     } else {
       const hdr = cinemaHdrs.night;
+      if (!hdr && !blackout) {
+        void ensureCinemaHdri('night').then((tex) => {
+          if (tex) {
+            cinemaHdrs.night = tex;
+            if (lastTod === 'night' && !lastBlackout) applyTimeOfDay('night', false);
+          }
+        });
+      }
       const bgTex = hdr ?? skyboxes.night;
       const top = blackout ? 0x090d16 : 0x131b30;
       const hor = blackout ? 0x151b28 : 0x313c57;

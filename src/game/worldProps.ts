@@ -26,6 +26,7 @@ export async function loadBatch2WorldProps(
   lampPositions: Array<[number, number]>,
   fallback: Batch2PropHandles['fallbackToHide'],
   shadowTex?: THREE.CanvasTexture,
+  onTreeFactory?: (updateSway: (timeSec: number) => void) => void,
 ): Promise<THREE.Group> {
   const extraPropsGroup = new THREE.Group();
   root.add(extraPropsGroup);
@@ -101,18 +102,19 @@ export async function loadBatch2WorldProps(
     });
   });
 
-  // 5. Realistic multi-branched Beijing scholar trees replacing lollipop spheres/cones
+  // 5. Realistic multi-branched curved-trunk Beijing trees (Scholar & Ginkgo) with granite pits
   void import('./cinemaProps.ts').then(({ createRealisticTreeFactory }) => {
     const factory = createRealisticTreeFactory();
     fallback.trees.forEach((o) => (o.visible = false));
     treeCoords.forEach(([x, z], i) => {
-      const s = 0.88 + (i % 4) * 0.12;
-      const tree = factory.createTree(i * 31 + 7, s);
+      const s = 0.9 + (i % 4) * 0.11;
+      const tree = factory.createTree(i * 31 + 7, s, true);
       tree.position.set(x, 0, z);
       tree.rotation.y = (i * 1.7) % (Math.PI * 2);
       root.add(tree);
-      addGroundAo(root, x, z, 5.2 * s, 5.2 * s, 0.48);
+      addGroundAo(root, x, z, 5.4 * s, 5.4 * s, 0.46);
     });
+    onTreeFactory?.(factory.updateSway);
   });
 
   // 6. Roadblock barricades replacing boxy placeholders (kept inside barricadeMeshes so tanks crush them!)

@@ -134,7 +134,9 @@ export function buildOpenWorldLayer(textures: ProceduralTextureSet): OpenWorldLa
   });
 
   // Render outer district colliders 1:1 from OPEN_WORLD_STATIC_EXTRA (zero drift!)
-  const winMat = new THREE.MeshStandardMaterial({ color: 0x26313d, roughness: 0.35, metalness: 0.45 });
+  const glassMat = new THREE.MeshStandardMaterial({ color: 0x1e2935, roughness: 0.14, metalness: 0.82 });
+  const frameMat = new THREE.MeshStandardMaterial({ color: 0x3b352d, roughness: 0.45, metalness: 0.6 });
+  const crossMat = new THREE.MeshStandardMaterial({ color: 0xd12e26, roughness: 0.42, metalness: 0.1 });
   for (const box of OPEN_WORLD_STATIC_EXTRA) {
     if (box.tankOnly) continue;
     const w = box.maxX - box.minX;
@@ -154,28 +156,81 @@ export function buildOpenWorldLayer(textures: ProceduralTextureSet): OpenWorldLa
     mesh.receiveShadow = true;
     building.add(mesh);
 
-    const cap = new THREE.Mesh(
-      new THREE.BoxGeometry(w + 0.36, 0.72, d + 0.36),
-      box.kind === 'city_wall' ? goldRoofMat : roofMat,
+    // Base granite plinth & upper cornice band
+    const plinth = new THREE.Mesh(
+      new THREE.BoxGeometry(w + 0.24, 0.55, d + 0.24),
+      box.kind === 'city_wall' ? redWallMat : roofMat,
     );
-    cap.position.set(0, box.height + 0.24, 0);
-    building.add(cap);
+    plinth.position.set(0, 0.275, 0);
+    building.add(plinth);
 
-    // Subtle facade windows on non-wall buildings so street edges never look blank
-    if (box.kind !== 'city_wall' && w >= 12 && box.height >= 5.5) {
-      const cols = Math.min(5, Math.max(2, Math.floor(w / 6)));
-      const rows = box.height >= 8.5 ? 2 : 1;
+    const cornice = new THREE.Mesh(
+      new THREE.BoxGeometry(w + 0.52, 0.34, d + 0.52),
+      box.kind === 'city_wall' ? goldRoofMat : clinicMat,
+    );
+    cornice.position.set(0, box.height - 0.12, 0);
+    building.add(cornice);
+
+    if (box.kind !== 'city_wall' && box.kind !== 'memorial_hall' && w <= 26 && d <= 20) {
+      // Pitched grey-tile gable roof for hutong & courtyard buildings
+      const gable = new THREE.Mesh(
+        new THREE.ConeGeometry(Math.max(w, d) * 0.62, 2.2, 4),
+        roofMat,
+      );
+      gable.rotation.y = Math.PI / 4;
+      gable.scale.set((w + 0.9) / Math.max(w, d), 1.0, (d + 0.9) / Math.max(w, d));
+      gable.position.set(0, box.height + 1.05, 0);
+      gable.castShadow = false;
+      const ridge = new THREE.Mesh(new THREE.BoxGeometry(Math.max(1.8, w * 0.52), 0.32, 0.42), roofMat);
+      ridge.position.set(0, box.height + 2.02, 0);
+      building.add(gable, ridge);
+    } else {
+      const cap = new THREE.Mesh(
+        new THREE.BoxGeometry(w + 0.44, 0.72, d + 0.44),
+        box.kind === 'city_wall' ? goldRoofMat : roofMat,
+      );
+      cap.position.set(0, box.height + 0.28, 0);
+      building.add(cap);
+    }
+
+    // Framed reflective glass windows with cross mullions & sills on non-wall buildings
+    if (box.kind !== 'city_wall' && w >= 10 && box.height >= 5.0) {
+      const cols = Math.min(5, Math.max(2, Math.floor(w / 5.5)));
+      const rows = box.height >= 8.2 ? 2 : 1;
       for (let r = 0; r < rows; r++) {
-        const wy = rows === 2 ? 2.8 + r * 3.1 : Math.min(3.2, box.height * 0.52);
+        const wy = rows === 2 ? 2.8 + r * 3.1 : Math.min(3.1, box.height * 0.52);
         for (let c = 0; c < cols; c++) {
-          const wx = (c - (cols - 1) / 2) * (w / (cols + 0.6));
-          const winF = new THREE.Mesh(new THREE.BoxGeometry(1.65, 1.85, 0.14), winMat);
-          winF.position.set(wx, wy, d / 2 + 0.03);
-          const winB = winF.clone();
-          winB.position.z = -d / 2 - 0.03;
-          building.add(winF, winB);
+          const wx = (c - (cols - 1) / 2) * (w / (cols + 0.65));
+          for (const sideZ of [1, -1]) {
+            const zf = sideZ * (d / 2 + 0.04);
+            const win = new THREE.Mesh(new THREE.BoxGeometry(1.75, 1.9, 0.12), glassMat);
+            win.position.set(wx, wy, zf);
+            const mullV = new THREE.Mesh(new THREE.BoxGeometry(0.1, 2.04, 0.18), frameMat);
+            mullV.position.set(wx, wy, zf);
+            const mullH = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.1, 0.18), frameMat);
+            mullH.position.set(wx, wy + 0.12, zf);
+            const sill = new THREE.Mesh(new THREE.BoxGeometry(2.05, 0.16, 0.28), clinicMat);
+            sill.position.set(wx, wy - 0.98, zf);
+            building.add(win, mullV, mullH, sill);
+          }
         }
       }
+    }
+
+    // Hospital clinic portico canopy & 3D red cross emblem
+    if (box.id.includes('clinic')) {
+      const canopy = new THREE.Mesh(new THREE.BoxGeometry(6.8, 0.36, 2.8), clinicMat);
+      canopy.position.set(0, 3.4, -d / 2 - 1.3);
+      for (const px of [-2.8, 2.8]) {
+        const col = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.18, 3.3, 10), clinicMat);
+        col.position.set(px, 1.65, -d / 2 - 2.3);
+        building.add(col);
+      }
+      const crossV = new THREE.Mesh(new THREE.BoxGeometry(0.55, 1.9, 0.18), crossMat);
+      crossV.position.set(0, box.height - 1.8, -d / 2 - 0.14);
+      const crossH = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.55, 0.18), crossMat);
+      crossH.position.set(0, box.height - 1.8, -d / 2 - 0.14);
+      building.add(canopy, crossV, crossH);
     }
 
     building.position.set(cx, 0, cz);

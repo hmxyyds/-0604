@@ -18,7 +18,7 @@ import type {
   WantedLevel,
   WorldInteractableState,
 } from '../types.ts';
-import { getAssetLoadProgress } from './assets.ts';
+import { getAssetLoadProgress, preloadHeroModels } from './assets.ts';
 import { SoundEngine } from './audio.ts';
 import { FollowCameraController } from './camera.ts';
 import { CHAPTER_MAP, ENDINGS } from './chapters.ts';
@@ -310,6 +310,8 @@ export class GameEngine {
     this.camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.2, 320);
 
     this.textures = createProceduralTextures();
+    // Kick off hero models first (student/guard/tank/bicycle) so player appears ASAP
+    void preloadHeroModels();
     this.world = buildWorld(this.scene, this.textures, this.renderer);
     this.post = createCinemaPostPipeline(this.renderer, this.scene, this.camera);
     this.scene.add(this.entityLayer);

@@ -152,3 +152,25 @@ export async function loadOptionalModel(key: ModelAssetKey): Promise<THREE.Objec
   const res = await loadGltfAsset(key);
   return res ? res.scene : null;
 }
+
+let heroBarrier: Promise<void> | null = null;
+
+/**
+ * Starts loading critical hero models (student, guard, tank, bicycle) immediately
+ * so they win the browser HTTP connection pool before props or 2K cinema textures.
+ */
+export function preloadHeroModels(): Promise<void> {
+  if (!heroBarrier) {
+    const heroKeys: ModelAssetKey[] = ['student', 'guard', 'tank', 'bicycle'];
+    heroBarrier = Promise.all(heroKeys.map((k) => loadGltfAsset(k))).then(() => undefined);
+  }
+  return heroBarrier;
+}
+
+export function waitForHeroModels(timeoutMs = 2600): Promise<void> {
+  const gate = heroBarrier ?? preloadHeroModels();
+  const timer = new Promise<void>((resolve) => {
+    setTimeout(resolve, timeoutMs);
+  });
+  return Promise.race([gate, timer]);
+}
