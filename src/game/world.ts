@@ -63,15 +63,114 @@ function createTiledBox(
   return mesh;
 }
 
-export function buildWorld(scene: THREE.Scene, textures: ProceduralTextureSet): WorldHandles {
+function createSkyDome(): {
+  mesh: THREE.Mesh;
+  uniforms: {
+    uTopColor: { value: THREE.Color };
+    uHorizonColor: { value: THREE.Color };
+    uBottomColor: { value: THREE.Color };
+    uSunDir: { value: THREE.Vector3 };
+    uSunColor: { value: THREE.Color };
+    uSunGlow: { value: number };
+  };
+} {
+  const uniforms = {
+    uTopColor: { value: new THREE.Color(0x5278a3) },
+    uHorizonColor: { value: new THREE.Color(0xdccdb8) },
+    uBottomColor: { value: new THREE.Color(0x4a453c) },
+    uSunDir: { value: new THREE.Vector3(0.55, 0.35, 0.65).normalize() },
+    uSunColor: { value: new THREE.Color(0xfff0d0) },
+    uSunGlow: { value: 0.9 },
+  };
+  const mat = new THREE.ShaderMaterial({
+    side: THREE.BackSide,
+    depthWrite: false,
+    fog: false,
+    uniforms,
+    vertexShader: `
+      varying vec3 vWorldPos;
+      void main() {
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vWorldPos = wp.xyz;
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: `
+      uniform vec3 uTopColor;
+      uniform vec3 uHorizonColor;
+      uniform vec3 uBottomColor;
+      uniform vec3 uSunDir;
+      uniform vec3 uSunColor;
+      uniform float uSunGlow;
+      varying vec3 vWorldPos;
+      void main() {
+        vec3 dir = normalize(vWorldPos);
+        float h = dir.y;
+        vec3 col = h >= 0.0
+          ? mix(uHorizonColor, uTopColor, pow(clamp(h, 0.0, 1.0), 0.58))
+          : mix(uHorizonColor, uBottomColor, clamp(-h * 3.0, 0.0, 1.0));
+        float sunAmt = max(dot(dir, normalize(uSunDir)), 0.0);
+        col += uSunColor * pow(sunAmt, 8.0) * 0.24 * uSunGlow;
+        col += uSunColor * pow(sunAmt, 140.0) * 0.95 * uSunGlow;
+        gl_FragColor = vec4(col, 1.0);
+      }
+    `,
+  });
+  const mesh = new THREE.Mesh(new THREE.SphereGeometry(210, 24, 16), mat);
+  return { mesh, uniforms };
+}
+
+export function buildWorld(
+  scene: THREE.Scene,
+  textures: ProceduralTextureSet,
+  renderer?: THREE.WebGLRenderer,
+): WorldHandles {
   const root = new THREE.Group();
   scene.add(root);
+
+  // Sky dome gradient
+  const sky = createSkyDome();
+  scene.add(sky.mesh);
+
+  // Optional cached procedural PMREM environment map for metallic specular reflections
+  const pmrem = renderer ? new THREE.PMREMGenerator(renderer) : null;
+  const envCache = new Map<string, THREE.Texture>();
+  let envEnabled = true;
+  const rebuildEnv = (key: string, topHex: number, horHex: number, botHex: number) => {
+    if (!pmrem || !envEnabled) {
+      scene.environment = null;
+      return;
+    }
+    const cached = envCache.get(key);
+    if (cached) {
+      scene.environment = cached;
+      return;
+    }
+    const envScene = new THREE.Scene();
+    const envGeo = new THREE.SphereGeometry(10, 10, 6);
+    const envMat = new THREE.ShaderMaterial({
+      side: THREE.BackSide,
+      uniforms: {
+        t: { value: new THREE.Color(topHex) },
+        h: { value: new THREE.Color(horHex) },
+        b: { value: new THREE.Color(botHex) },
+      },
+      vertexShader: `varying float vy; void main() { vy = normalize(position).y; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
+      fragmentShader: `uniform vec3 t; uniform vec3 h; uniform vec3 b; varying float vy; void main() { vec3 c = vy > 0.0 ? mix(h,t,pow(vy,0.6)) : mix(h,b,-vy); gl_FragColor = vec4(c,1.0); }`,
+    });
+    envScene.add(new THREE.Mesh(envGeo, envMat));
+    const rt = pmrem.fromScene(envScene, 0.04);
+    envCache.set(key, rt.texture);
+    scene.environment = rt.texture;
+    envGeo.dispose();
+    envMat.dispose();
+  };
 
   // Lighting rig
   const hemiLight = new THREE.HemisphereLight(0xdbe4ef, 0x4b473e, 0.72);
   scene.add(hemiLight);
 
-  const sunLight = new THREE.DirectionalLight(0xfff0d4, 1.45);
+  const sunLight = new THREE.DirectionalLight(0xfff0d4, 1.5);
   sunLight.position.set(42, 62, 34);
   sunLight.castShadow = true;
   sunLight.shadow.mapSize.set(1024, 1024);
@@ -82,21 +181,26 @@ export function buildWorld(scene: THREE.Scene, textures: ProceduralTextureSet): 
   sunLight.shadow.camera.right = sd;
   sunLight.shadow.camera.top = sd;
   sunLight.shadow.camera.bottom = -sd;
-  sunLight.shadow.bias = -0.0008;
+  sunLight.shadow.bias = -0.0006;
   scene.add(sunLight);
 
-  const fillLight = new THREE.DirectionalLight(0x90a8c8, 0.35);
+  const fillLight = new THREE.DirectionalLight(0x90a8c8, 0.36);
   fillLight.position.set(-40, 28, -32);
   scene.add(fillLight);
 
-  // Ground: stone square base
+  // Subtle monument uplight (glows at dusk/night unless blackout)
+  const monumentUplight = new THREE.PointLight(0xffe1a8, 0, 26, 1.4);
+  monumentUplight.position.set(0, 4.5, 11.5);
+  scene.add(monumentUplight);
+
+  // Ground: refined Beijing granite slabs (lightweight PBR without heavy per-pixel bump derivative)
   const groundMat = new THREE.MeshStandardMaterial({
     map: textures.squarePaver,
     roughnessMap: textures.squarePaverRough,
-    roughness: 0.9,
+    roughness: 0.88,
     metalness: 0.04,
   });
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(176, 128), groundMat);
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(180, 132), groundMat);
   ground.rotation.x = -Math.PI / 2;
   ground.position.set(0, 0, 5);
   ground.receiveShadow = true;
@@ -104,36 +208,46 @@ export function buildWorld(scene: THREE.Scene, textures: ProceduralTextureSet): 
 
   // Subtle hutong side paving pads
   const hutongGroundMat = new THREE.MeshStandardMaterial({
-    color: 0x4c4a46,
+    color: 0x4b4843,
     roughness: 0.94,
-    metalness: 0.02,
+    metalness: 0.03,
   });
   const westAlleyFloor = new THREE.Mesh(new THREE.PlaneGeometry(40, 56), hutongGroundMat);
   westAlleyFloor.rotation.x = -Math.PI / 2;
-  westAlleyFloor.position.set(-56, 0.015, 16);
+  westAlleyFloor.position.set(-56, 0.014, 16);
   westAlleyFloor.receiveShadow = true;
   const eastAlleyFloor = westAlleyFloor.clone();
-  eastAlleyFloor.position.set(56, 0.015, 16);
+  eastAlleyFloor.position.set(56, 0.014, 16);
   root.add(westAlleyFloor, eastAlleyFloor);
 
-  // Chang'an Avenue main asphalt road
+  // Chang'an Avenue asphalt road with wet-sheen tire tracks
   const roadMat = new THREE.MeshStandardMaterial({
     map: textures.asphalt,
     roughnessMap: textures.asphaltRough,
-    roughness: 0.88,
-    metalness: 0.06,
+    roughness: 0.82,
+    metalness: 0.09,
   });
   const roadDepth = ROAD_BOUNDS.maxZ - ROAD_BOUNDS.minZ;
-  const road = new THREE.Mesh(new THREE.PlaneGeometry(170, roadDepth), roadMat);
+  const road = new THREE.Mesh(new THREE.PlaneGeometry(176, roadDepth), roadMat);
   road.rotation.x = -Math.PI / 2;
-  road.position.set(0, 0.03, ROAD_BOUNDS.centerZ);
+  road.position.set(0, 0.028, ROAD_BOUNDS.centerZ);
   road.receiveShadow = true;
   root.add(road);
 
-  // Curbs & road lane markings (instanced for minimal draw calls)
-  const stripeMat = new THREE.MeshBasicMaterial({ color: 0xd9d4c4, transparent: true, opacity: 0.78 });
-  const centerLineMat = new THREE.MeshBasicMaterial({ color: 0xc99c3c, transparent: true, opacity: 0.85 });
-  const yellowLine = new THREE.Mesh(new THREE.PlaneGeometry(164, 0.28), centerLineMat);
+  // Raised stone curbstones flanking Chang'an Avenue
+  const curbMat = new THREE.MeshStandardMaterial({ map: textures.marble, roughness: 0.72, metalness: 0.04 });
+  const curbNorth = new THREE.Mesh(new THREE.BoxGeometry(176, 0.22, 0.7), curbMat);
+  curbNorth.position.set(0, 0.11, ROAD_BOUNDS.minZ - 0.35);
+  curbNorth.receiveShadow = true;
+  const curbSouth = new THREE.Mesh(new THREE.BoxGeometry(176, 0.22, 0.7), curbMat);
+  curbSouth.position.set(0, 0.11, ROAD_BOUNDS.maxZ + 0.35);
+  curbSouth.receiveShadow = true;
+  root.add(curbNorth, curbSouth);
+
+  // Lane markings & crosswalks (instanced)
+  const stripeMat = new THREE.MeshBasicMaterial({ color: 0xe2ddd0, transparent: true, opacity: 0.76 });
+  const centerLineMat = new THREE.MeshBasicMaterial({ color: 0xd4a440, transparent: true, opacity: 0.88 });
+  const yellowLine = new THREE.Mesh(new THREE.PlaneGeometry(168, 0.28), centerLineMat);
   yellowLine.rotation.x = -Math.PI / 2;
   yellowLine.position.set(0, 0.04, ROAD_BOUNDS.centerZ);
   root.add(yellowLine);
@@ -143,7 +257,7 @@ export function buildWorld(scene: THREE.Scene, textures: ProceduralTextureSet): 
   const dashes = new THREE.InstancedMesh(dashGeo, stripeMat, dashCount);
   const dummy = new THREE.Object3D();
   let di = 0;
-  for (let laneZ of [-26.5, -17.5]) {
+  for (const laneZ of [-26.5, -17.5]) {
     for (let x = -72; x <= 72 && di < dashCount; x += 7.6) {
       dummy.position.set(x, 0.042, laneZ);
       dummy.rotation.set(-Math.PI / 2, 0, 0);
@@ -155,7 +269,6 @@ export function buildWorld(scene: THREE.Scene, textures: ProceduralTextureSet): 
   dashes.count = di;
   root.add(dashes);
 
-  // Crosswalk stripes linking north red wall to central square
   const walkGeo = new THREE.PlaneGeometry(0.68, 4.0);
   const walks = new THREE.InstancedMesh(walkGeo, stripeMat, 22);
   let wi = 0;
@@ -171,137 +284,208 @@ export function buildWorld(scene: THREE.Scene, textures: ProceduralTextureSet): 
   walks.count = wi;
   root.add(walks);
 
-  // Materials for historic landmarks and hutong bricks
+  // Architectural PBR materials
   const redWallMat = new THREE.MeshStandardMaterial({
     map: textures.redWall,
     bumpMap: textures.redWallBump,
-    bumpScale: 0.08,
-    roughness: 0.85,
+    bumpScale: 0.09,
+    roughness: 0.82,
     metalness: 0.04,
   });
   const goldTileMat = new THREE.MeshStandardMaterial({
     map: textures.goldTile,
-    roughness: 0.42,
-    metalness: 0.25,
+    roughness: 0.34,
+    metalness: 0.38,
   });
   const hutongMat = new THREE.MeshStandardMaterial({
     map: textures.hutongBrick,
     bumpMap: textures.hutongBrickBump,
-    bumpScale: 0.12,
-    roughness: 0.92,
-    metalness: 0.02,
+    bumpScale: 0.14,
+    roughness: 0.9,
+    metalness: 0.03,
   });
   const graniteMat = new THREE.MeshStandardMaterial({
     map: textures.granite,
-    roughness: 0.78,
-    metalness: 0.05,
+    roughness: 0.72,
+    metalness: 0.06,
   });
-  const roofDarkMat = new THREE.MeshStandardMaterial({
-    color: 0x3b3d3e,
-    roughness: 0.86,
+  const marbleMat = new THREE.MeshStandardMaterial({
+    map: textures.marble,
+    roughness: 0.56,
     metalness: 0.08,
   });
+  const friezeMat = new THREE.MeshStandardMaterial({
+    color: 0x264438,
+    roughness: 0.78,
+    metalness: 0.1,
+  });
+  const roofDarkMat = new THREE.MeshStandardMaterial({
+    color: 0x36383a,
+    roughness: 0.84,
+    metalness: 0.12,
+  });
+  const reliefMat = new THREE.MeshStandardMaterial({
+    map: textures.monumentRelief,
+    roughness: 0.68,
+    metalness: 0.06,
+  });
 
-  // Build static architectural blocks from the authoritative collider list
+  // Warm arch glow strips (switch off during blackout)
+  const gateGlowMat = new THREE.MeshBasicMaterial({ color: 0xffd284 });
+  const gateGlows: THREE.Mesh[] = [];
+
   for (const box of STATIC_COLLIDERS) {
-    if (box.tankOnly) continue; // Invisible navigation barrier for tanks
+    if (box.tankOnly) continue;
     if (box.kind === 'city_wall') {
-      const m = createTiledBox(box, redWallMat);
-      root.add(m);
-      // Glazed coping ridge on top of red wall
+      root.add(createTiledBox(box, redWallMat));
       const cap = new THREE.Mesh(
-        new THREE.BoxGeometry(box.maxX - box.minX, 0.65, box.maxZ - box.minZ + 0.5),
+        new THREE.BoxGeometry(box.maxX - box.minX, 0.72, box.maxZ - box.minZ + 0.7),
         goldTileMat,
       );
       cap.position.set((box.minX + box.maxX) / 2, box.height + 0.25, (box.minZ + box.maxZ) / 2);
       root.add(cap);
+      // Marble coping trim & parapet posts along south wall edge
+      const trim = new THREE.Mesh(
+        new THREE.BoxGeometry(box.maxX - box.minX, 0.36, 0.6),
+        marbleMat,
+      );
+      trim.position.set((box.minX + box.maxX) / 2, 0.18, box.maxZ + 0.15);
+      root.add(trim);
     } else if (box.kind === 'gatehouse') {
-      // Base red wall platform
-      const baseBox: Aabb2D = { ...box, height: 8.6 };
+      const baseBox: Aabb2D = { ...box, height: 8.8 };
       root.add(createTiledBox(baseBox, redWallMat));
-      // Three dark archway recesses facing the avenue
-      const archMat = new THREE.MeshStandardMaterial({ color: 0x1e1312, roughness: 0.95 });
+      const archMat = new THREE.MeshStandardMaterial({ color: 0x1d1110, roughness: 0.94 });
       for (const ax of [-8.5, 0, 8.5]) {
-        const arch = new THREE.Mesh(new THREE.BoxGeometry(3.8, 5.2, 0.8), archMat);
+        const arch = new THREE.Mesh(new THREE.BoxGeometry(4.0, 5.2, 0.8), archMat);
         arch.position.set(ax, 2.6, box.maxZ + 0.05);
         root.add(arch);
+        // Arch stone surround
+        const frame = new THREE.Mesh(new THREE.BoxGeometry(4.5, 0.45, 0.9), marbleMat);
+        frame.position.set(ax, 5.3, box.maxZ + 0.12);
+        root.add(frame);
+        // Subtle warm interior lantern glow
+        const glow = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 1.0), gateGlowMat);
+        glow.position.set(ax, 4.4, box.maxZ + 0.46);
+        gateGlows.push(glow);
+        root.add(glow);
       }
-      // Upper pavilion hall
-      const upper = new THREE.Mesh(new THREE.BoxGeometry(30, 5.6, 8.2), redWallMat);
+
+      // White marble Jinshui-inspired balustrade & ceremonial bridge slabs across front apron
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(36, 0.92, 0.45), marbleMat);
+      rail.position.set(0, 0.46, box.maxZ + 3.1);
+      root.add(rail);
+      for (const hx of [-13.5, 13.5]) {
+        // Ceremonial Huabiao column silhouette
+        const col = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.56, 7.6, 10), marbleMat);
+        col.position.set(hx, 3.8, box.maxZ + 3.5);
+        col.castShadow = true;
+        const base = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.9, 1.7), marbleMat);
+        base.position.set(hx, 0.45, box.maxZ + 3.5);
+        const cap = new THREE.Mesh(new THREE.SphereGeometry(0.58, 10, 8), marbleMat);
+        cap.position.set(hx, 7.9, box.maxZ + 3.5);
+        root.add(base, col, cap);
+      }
+
+      // Upper pavilion hall with green-gold bracket frieze & tiered hipped roof eaves
+      const upper = new THREE.Mesh(new THREE.BoxGeometry(30, 5.4, 8.2), redWallMat);
       upper.position.set(0, 11.4, (box.minZ + box.maxZ) / 2);
       upper.castShadow = true;
       root.add(upper);
-      // Lower & upper eaves (golden tile roofs)
-      const lowerEave = new THREE.Mesh(new THREE.BoxGeometry(34, 1.35, 11.2), goldTileMat);
-      lowerEave.position.set(0, 10.6, (box.minZ + box.maxZ) / 2);
-      const upperRoof = new THREE.Mesh(new THREE.BoxGeometry(32, 2.4, 9.6), goldTileMat);
-      upperRoof.position.set(0, 15.2, (box.minZ + box.maxZ) / 2);
-      const ridge = new THREE.Mesh(new THREE.BoxGeometry(28, 0.7, 1.4), goldTileMat);
-      ridge.position.set(0, 16.7, (box.minZ + box.maxZ) / 2);
-      root.add(lowerEave, upperRoof, ridge);
-      // Subtle courtyard pillars along south apron
-      const pillarGeo = new THREE.CylinderGeometry(0.32, 0.36, 4.8, 8);
+
+      const frieze = new THREE.Mesh(new THREE.BoxGeometry(31.2, 0.95, 8.8), friezeMat);
+      frieze.position.set(0, 14.0, (box.minZ + box.maxZ) / 2);
+      root.add(frieze);
+
+      const lowerEave = new THREE.Mesh(new THREE.BoxGeometry(36, 1.15, 12.2), goldTileMat);
+      lowerEave.position.set(0, 10.4, (box.minZ + box.maxZ) / 2);
+      const upperSlope = new THREE.Mesh(new THREE.ConeGeometry(22, 4.4, 4), goldTileMat);
+      upperSlope.rotation.y = Math.PI / 4;
+      upperSlope.scale.set(1.26, 0.9, 0.44);
+      upperSlope.position.set(0, 16.5, (box.minZ + box.maxZ) / 2);
+      const ridge = new THREE.Mesh(new THREE.BoxGeometry(24, 0.62, 1.15), goldTileMat);
+      ridge.position.set(0, 18.2, (box.minZ + box.maxZ) / 2);
+      root.add(lowerEave, upperSlope, ridge);
+
+      // Eave lanterns glow band
+      const eaveGlow = new THREE.Mesh(new THREE.PlaneGeometry(26, 0.42), gateGlowMat);
+      eaveGlow.position.set(0, 13.5, box.maxZ + 0.52);
+      gateGlows.push(eaveGlow);
+      root.add(eaveGlow);
+
+      const pillarGeo = new THREE.CylinderGeometry(0.32, 0.36, 4.9, 10);
       for (let px = -12; px <= 12; px += 4) {
         const p = new THREE.Mesh(pillarGeo, redWallMat);
-        p.position.set(px, 11.0, box.maxZ + 0.55);
+        p.position.set(px, 11.1, box.maxZ + 0.55);
         root.add(p);
       }
     } else if (box.kind === 'memorial_hall') {
       root.add(createTiledBox(box, graniteMat));
-      const plinth = new THREE.Mesh(new THREE.BoxGeometry(52, 1.6, 13.5), graniteMat);
-      plinth.position.set(0, 0.8, 48.2);
-      root.add(plinth);
-      const cornice = new THREE.Mesh(new THREE.BoxGeometry(50, 1.8, 12.2), goldTileMat);
+      const plinth = new THREE.Mesh(new THREE.BoxGeometry(53, 1.7, 14), marbleMat);
+      plinth.position.set(0, 0.85, 48.2);
+      const cornice = new THREE.Mesh(new THREE.BoxGeometry(51, 1.9, 12.6), goldTileMat);
       cornice.position.set(0, box.height + 0.8, 48.2);
-      root.add(cornice);
-      const colGeo = new THREE.CylinderGeometry(0.55, 0.62, 9.4, 8);
+      const frieze = new THREE.Mesh(new THREE.BoxGeometry(49.5, 0.8, 12.2), friezeMat);
+      frieze.position.set(0, box.height - 0.1, 48.2);
+      root.add(plinth, cornice, frieze);
+      const colGeo = new THREE.CylinderGeometry(0.55, 0.62, 9.4, 10);
       for (let cx = -20; cx <= 20; cx += 4) {
-        const col = new THREE.Mesh(colGeo, graniteMat);
+        const col = new THREE.Mesh(colGeo, marbleMat);
         col.position.set(cx, 5.6, box.minZ - 0.55);
         col.castShadow = true;
         root.add(col);
       }
     } else if (box.kind === 'monument') {
-      // Stepped plaza terrace + central granite obelisk
-      const step1 = new THREE.Mesh(new THREE.BoxGeometry(14.5, 0.7, 14.5), graniteMat);
-      step1.position.set(0, 0.35, 16.8);
+      const step1 = new THREE.Mesh(new THREE.BoxGeometry(15.2, 0.72, 15.2), marbleMat);
+      step1.position.set(0, 0.36, 16.8);
       step1.receiveShadow = true;
-      const step2 = new THREE.Mesh(new THREE.BoxGeometry(11.4, 0.9, 11.4), graniteMat);
-      step2.position.set(0, 1.15, 16.8);
+      const step2 = new THREE.Mesh(new THREE.BoxGeometry(11.6, 0.92, 11.6), marbleMat);
+      step2.position.set(0, 1.16, 16.8);
       step2.receiveShadow = true;
-      const plinth = new THREE.Mesh(new THREE.BoxGeometry(6.2, 4.2, 6.2), graniteMat);
-      plinth.position.set(0, 3.6, 16.8);
+      const plinth = new THREE.Mesh(new THREE.BoxGeometry(6.3, 4.4, 6.3), reliefMat);
+      plinth.position.set(0, 3.65, 16.8);
       plinth.castShadow = true;
-      const obelisk = new THREE.Mesh(new THREE.BoxGeometry(3.4, 17.5, 2.2), graniteMat);
-      obelisk.position.set(0, 14.2, 16.8);
+      const collar = new THREE.Mesh(new THREE.BoxGeometry(6.8, 0.45, 6.8), marbleMat);
+      collar.position.set(0, 5.9, 16.8);
+      const obelisk = new THREE.Mesh(new THREE.BoxGeometry(3.4, 18.0, 2.2), graniteMat);
+      obelisk.position.set(0, 14.8, 16.8);
       obelisk.castShadow = true;
-      const cap = new THREE.Mesh(new THREE.ConeGeometry(2.6, 2.1, 4), graniteMat);
+      const cap = new THREE.Mesh(new THREE.ConeGeometry(2.65, 2.2, 4), marbleMat);
       cap.rotation.y = Math.PI / 4;
-      cap.position.set(0, 23.9, 16.8);
-      // North approach stairs
+      cap.position.set(0, 24.8, 16.8);
+      // Marble balustrade corners around upper terrace
+      for (const [bx, bz] of [
+        [-5.4, 11.2], [5.4, 11.2], [-5.4, 22.4], [5.4, 22.4],
+      ]) {
+        const post = new THREE.Mesh(new THREE.BoxGeometry(0.45, 1.3, 0.45), marbleMat);
+        post.position.set(bx, 2.15, bz);
+        root.add(post);
+      }
       for (let s = 0; s < 4; s++) {
-        const st = new THREE.Mesh(new THREE.BoxGeometry(6.8, 0.28, 0.75), graniteMat);
-        st.position.set(0, 0.14 + s * 0.24, 9.6 + s * 0.65);
+        const st = new THREE.Mesh(new THREE.BoxGeometry(6.8, 0.28, 0.78), marbleMat);
+        st.position.set(0, 0.14 + s * 0.24, 9.5 + s * 0.65);
         st.receiveShadow = true;
         root.add(st);
       }
-      root.add(step1, step2, plinth, obelisk, cap);
+      root.add(step1, step2, plinth, collar, obelisk, cap);
     } else if (box.kind === 'hutong') {
-      const m = createTiledBox(box, hutongMat);
-      root.add(m);
-      // Sloped gray-tiled hutong eaves
+      root.add(createTiledBox(box, hutongMat));
       const roof = new THREE.Mesh(
-        new THREE.BoxGeometry(box.maxX - box.minX + 0.6, 0.85, box.maxZ - box.minZ + 0.6),
+        new THREE.BoxGeometry(box.maxX - box.minX + 0.7, 0.9, box.maxZ - box.minZ + 0.7),
         roofDarkMat,
       );
-      roof.position.set((box.minX + box.maxX) / 2, box.height + 0.42, (box.minZ + box.maxZ) / 2);
+      roof.position.set((box.minX + box.maxX) / 2, box.height + 0.45, (box.minZ + box.maxZ) / 2);
       roof.castShadow = true;
       root.add(roof);
-      // Subtle courtyard doorway frame on square-facing side
-      const doorMat = new THREE.MeshStandardMaterial({ color: 0x5c231c, roughness: 0.88 });
+      const ridgeBeam = new THREE.Mesh(
+        new THREE.BoxGeometry(Math.max(1.5, box.maxX - box.minX - 1.2), 0.35, 0.6),
+        roofDarkMat,
+      );
+      ridgeBeam.position.set((box.minX + box.maxX) / 2, box.height + 1.0, (box.minZ + box.maxZ) / 2);
+      root.add(ridgeBeam);
+      const doorMat = new THREE.MeshStandardMaterial({ color: 0x62221a, roughness: 0.85 });
       const faceX = box.minX < 0 ? box.maxX + 0.08 : box.minX - 0.08;
-      const door = new THREE.Mesh(new THREE.BoxGeometry(0.16, 2.3, 1.5), doorMat);
-      door.position.set(faceX, 1.15, (box.minZ + box.maxZ) / 2);
+      const door = new THREE.Mesh(new THREE.BoxGeometry(0.16, 2.35, 1.55), doorMat);
+      door.position.set(faceX, 1.18, (box.minZ + box.maxZ) / 2);
       root.add(door);
     } else if (box.kind === 'camp_tent') {
       const tentGroup = new THREE.Group();
@@ -319,7 +503,6 @@ export function buildWorld(scene: THREE.Scene, textures: ProceduralTextureSet): 
       const woodMat = new THREE.MeshStandardMaterial({ color: 0x4b3b2b, roughness: 0.92 });
       const darkInterior = new THREE.MeshBasicMaterial({ color: 0x161412 });
 
-      // Triangular prism body extruded cleanly using CylinderGeometry(r, r, len, 3)
       const bodyGeo = new THREE.CylinderGeometry(1.72, 1.72, 3.1, 3);
       bodyGeo.rotateX(Math.PI / 2);
       const canopy = new THREE.Mesh(bodyGeo, canvasMat);
@@ -351,22 +534,24 @@ export function buildWorld(scene: THREE.Scene, textures: ProceduralTextureSet): 
     }
   }
 
-  // Flagpole north of Monument
+  // Flagpole with subtle marble plinth
+  const poleBase = new THREE.Mesh(new THREE.CylinderGeometry(0.75, 0.9, 0.8, 12), marbleMat);
+  poleBase.position.set(0, 0.4, -8.5);
   const pole = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.1, 0.14, 18, 8),
-    new THREE.MeshStandardMaterial({ color: 0xc2c6c9, metalness: 0.72, roughness: 0.3 }),
+    new THREE.CylinderGeometry(0.09, 0.14, 18.5, 10),
+    new THREE.MeshStandardMaterial({ color: 0xcbd0d4, metalness: 0.78, roughness: 0.25 }),
   );
-  pole.position.set(0, 9, -8.5);
-  root.add(pole);
+  pole.position.set(0, 9.6, -8.5);
+  root.add(poleBase, pole);
 
-  // Underpass entrances with clear Chinese signage
+  // Underpass entrances (high-res crisp Chinese signboards)
   const underpassTex = makeTextSign('地下通道', '#22201c', '#e6b85c');
   const jacketTex = makeTextSign('市民补给/换衣', '#21302b', '#a8e0c2');
   for (const zone of SAFE_ZONES) {
     if (zone.kind === 'underpass') {
       const portal = new THREE.Group();
       portal.position.set(zone.x, 0, zone.z);
-      const hoodMat = new THREE.MeshStandardMaterial({ color: 0x454440, roughness: 0.86 });
+      const hoodMat = new THREE.MeshStandardMaterial({ color: 0x454440, roughness: 0.84 });
       const back = new THREE.Mesh(new THREE.BoxGeometry(5.6, 2.8, 0.6), hoodMat);
       back.position.set(0, 1.4, 2.4);
       const sideL = new THREE.Mesh(new THREE.BoxGeometry(0.45, 2.8, 4.6), hoodMat);
@@ -381,51 +566,59 @@ export function buildWorld(scene: THREE.Scene, textures: ProceduralTextureSet): 
       );
       pit.rotation.x = -Math.PI / 2;
       pit.position.set(0, 0.03, 0.2);
-      const sign = new THREE.Mesh(
-        new THREE.PlaneGeometry(4.2, 0.9),
-        new THREE.MeshBasicMaterial({ map: underpassTex, side: THREE.DoubleSide }),
+      const signFront = new THREE.Mesh(
+        new THREE.PlaneGeometry(4.2, 0.96),
+        new THREE.MeshBasicMaterial({ map: underpassTex }),
       );
-      sign.position.set(0, 3.55, -2.0);
-      portal.add(back, sideL, sideR, roof, pit, sign);
+      signFront.position.set(0, 3.55, -1.96);
+      signFront.rotation.y = Math.PI;
+      const signBack = new THREE.Mesh(
+        new THREE.PlaneGeometry(4.2, 0.96),
+        new THREE.MeshBasicMaterial({ map: underpassTex }),
+      );
+      signBack.position.set(0, 3.55, -2.02);
+      portal.add(back, sideL, sideR, roof, pit, signFront, signBack);
       root.add(portal);
     }
   }
 
-  // Citizen jacket/supply stall markers in West & East Hutong plazas
   for (const sx of [-54.5, 54.5]) {
     const stall = new THREE.Group();
     stall.position.set(sx, 0, 12);
     const awning = new THREE.Mesh(
-      new THREE.BoxGeometry(3.2, 0.16, 2.4),
+      new THREE.BoxGeometry(3.3, 0.18, 2.5),
       new THREE.MeshStandardMaterial({ color: 0x3b6355, roughness: 0.85 }),
     );
     awning.position.y = 2.6;
     const postGeo = new THREE.CylinderGeometry(0.06, 0.06, 2.6, 6);
     const postMat = new THREE.MeshStandardMaterial({ color: 0x453b31, roughness: 0.9 });
     for (const [px, pz] of [
-      [-1.4, -1.0],
-      [1.4, -1.0],
-      [-1.4, 1.0],
-      [1.4, 1.0],
+      [-1.4, -1.0], [1.4, -1.0], [-1.4, 1.0], [1.4, 1.0],
     ]) {
       const post = new THREE.Mesh(postGeo, postMat);
       post.position.set(px, 1.3, pz);
       stall.add(post);
     }
-    const sign = new THREE.Mesh(
-      new THREE.PlaneGeometry(3.6, 0.85),
-      new THREE.MeshBasicMaterial({ map: jacketTex, side: THREE.DoubleSide }),
+    const signFront = new THREE.Mesh(
+      new THREE.PlaneGeometry(3.8, 0.92),
+      new THREE.MeshBasicMaterial({ map: jacketTex }),
     );
-    sign.position.set(0, 3.25, 0);
-    stall.add(awning, sign);
+    signFront.position.set(0, 3.25, 0.03);
+    const signBack = new THREE.Mesh(
+      new THREE.PlaneGeometry(3.8, 0.92),
+      new THREE.MeshBasicMaterial({ map: jacketTex }),
+    );
+    signBack.position.set(0, 3.25, -0.03);
+    signBack.rotation.y = Math.PI;
+    stall.add(awning, signFront, signBack);
     root.add(stall);
   }
 
-  // Barricades (crushable by tanks, vaultable by player)
+  // Barricades
   const barricadeMat = new THREE.MeshStandardMaterial({
     map: textures.barricade,
-    roughness: 0.84,
-    metalness: 0.12,
+    roughness: 0.8,
+    metalness: 0.14,
   });
   const barricadeMeshes = new Map<string, THREE.Object3D>();
   for (const bar of INITIAL_BARRICADES) {
@@ -434,17 +627,25 @@ export function buildWorld(scene: THREE.Scene, textures: ProceduralTextureSet): 
     barricadeMeshes.set(bar.id, m);
   }
 
-  // Notice boards on north red wall for poster objectives
+  // Notice boards on north red wall
   const boardMat = new THREE.MeshStandardMaterial({ color: 0x2c241e, roughness: 0.9 });
   for (const bx of [-29, 29]) {
-    const board = new THREE.Mesh(new THREE.BoxGeometry(5.2, 3.1, 0.25), boardMat);
+    const board = new THREE.Mesh(new THREE.BoxGeometry(5.4, 3.2, 0.25), boardMat);
     board.position.set(bx, 2.2, -36.25);
-    root.add(board);
+    const border = new THREE.Mesh(new THREE.BoxGeometry(5.7, 3.5, 0.14), marbleMat);
+    border.position.set(bx, 2.2, -36.32);
+    root.add(board, border);
   }
 
-  // Streetlamps along Chang'an Ave & Square perimeter (Instanced poles + head material for blackout!)
-  const poleMat = new THREE.MeshStandardMaterial({ color: 0x2f3330, roughness: 0.5, metalness: 0.6 });
+  // Classic Chang'an Ave streetlamps with warm radial glow halos
+  const poleMat = new THREE.MeshStandardMaterial({ color: 0x2b302d, roughness: 0.42, metalness: 0.72 });
   const lampHeadMaterial = new THREE.MeshBasicMaterial({ color: 0xffe4ad });
+  const lampHaloMat = new THREE.SpriteMaterial({
+    map: textures.lampGlow,
+    transparent: true,
+    depthWrite: false,
+    opacity: 0.0,
+  });
   const lampPositions: Array<[number, number]> = [];
   for (let x = -60; x <= 60; x += 20) {
     lampPositions.push([x, -32.2], [x, -12.2]);
@@ -453,15 +654,16 @@ export function buildWorld(scene: THREE.Scene, textures: ProceduralTextureSet): 
     lampPositions.push([-34.8, z], [34.8, z]);
   }
   const lampPoleInst = new THREE.InstancedMesh(
-    new THREE.CylinderGeometry(0.11, 0.16, 7.6, 6),
+    new THREE.CylinderGeometry(0.11, 0.17, 7.6, 8),
     poleMat,
     lampPositions.length,
   );
   const lampBulbInst = new THREE.InstancedMesh(
-    new THREE.SphereGeometry(0.32, 8, 8),
+    new THREE.SphereGeometry(0.32, 10, 8),
     lampHeadMaterial,
     lampPositions.length,
   );
+  const haloGroup = new THREE.Group();
   lampPositions.forEach(([x, z], i) => {
     dummy.position.set(x, 3.8, z);
     dummy.rotation.set(0, 0, 0);
@@ -472,38 +674,43 @@ export function buildWorld(scene: THREE.Scene, textures: ProceduralTextureSet): 
     dummy.position.set(x, 7.65, z);
     dummy.updateMatrix();
     lampBulbInst.setMatrixAt(i, dummy.matrix);
-  });
-  root.add(lampPoleInst, lampBulbInst);
 
-  // Subtle street lights (low count for mobile GPU friendliness)
+    const halo = new THREE.Sprite(lampHaloMat);
+    halo.position.set(x, 7.65, z);
+    halo.scale.set(6.2, 6.2, 1);
+    haloGroup.add(halo);
+  });
+  root.add(lampPoleInst, lampBulbInst, haloGroup);
+
   const streetLights: THREE.PointLight[] = [];
   for (const [lx, lz] of [
-    [-26, -22],
-    [26, -22],
-    [0, 6],
-    [-46, 12],
-    [46, 12],
+    [-26, -22], [26, -22], [0, 6], [-46, 12], [46, 12],
   ]) {
-    const pl = new THREE.PointLight(0xffcb7f, 0, 32, 1.5);
+    const pl = new THREE.PointLight(0xffcb7f, 0, 34, 1.4);
     pl.position.set(lx, 7.2, lz);
     scene.add(pl);
     streetLights.push(pl);
   }
 
-  // Decorative pines near red wall corners (instanced trunks & foliage)
+  // Layered pines near wall corners & memorial hall (richer 2-tier foliage!)
   const treeCoords: Array<[number, number]> = [
     [-64, -34.2], [-54, -34.2], [-44, -34.2],
     [44, -34.2], [54, -34.2], [64, -34.2],
     [-34, 42], [-28, 42], [28, 42], [34, 42],
   ];
   const trunkInst = new THREE.InstancedMesh(
-    new THREE.CylinderGeometry(0.24, 0.34, 3.2, 6),
+    new THREE.CylinderGeometry(0.24, 0.36, 3.2, 8),
     new THREE.MeshStandardMaterial({ color: 0x4b3b2c, roughness: 0.94 }),
     treeCoords.length,
   );
-  const foliageInst = new THREE.InstancedMesh(
-    new THREE.ConeGeometry(2.3, 6.2, 7),
-    new THREE.MeshStandardMaterial({ color: 0x2d4a31, roughness: 0.9 }),
+  const foliageLow = new THREE.InstancedMesh(
+    new THREE.ConeGeometry(2.6, 4.4, 8),
+    new THREE.MeshStandardMaterial({ color: 0x26422a, roughness: 0.88 }),
+    treeCoords.length,
+  );
+  const foliageTop = new THREE.InstancedMesh(
+    new THREE.ConeGeometry(1.9, 4.0, 8),
+    new THREE.MeshStandardMaterial({ color: 0x2f5133, roughness: 0.88 }),
     treeCoords.length,
   );
   treeCoords.forEach(([x, z], i) => {
@@ -513,13 +720,17 @@ export function buildWorld(scene: THREE.Scene, textures: ProceduralTextureSet): 
     dummy.updateMatrix();
     trunkInst.setMatrixAt(i, dummy.matrix);
 
-    dummy.position.set(x, 5.2, z);
+    dummy.position.set(x, 4.2, z);
     dummy.updateMatrix();
-    foliageInst.setMatrixAt(i, dummy.matrix);
-  });
-  root.add(trunkInst, foliageInst);
+    foliageLow.setMatrixAt(i, dummy.matrix);
 
-  // Instanced crowd silhouettes inside the 4 safe blending clusters
+    dummy.position.set(x, 6.4, z);
+    dummy.updateMatrix();
+    foliageTop.setMatrixAt(i, dummy.matrix);
+  });
+  root.add(trunkInst, foliageLow, foliageTop);
+
+  // Realistic paired crowd silhouettes (coat torsos + distinct rounded heads + contact shadows!)
   const crowdBaseTransforms: Array<{ x: number; z: number; rotY: number; scaleY: number; phase: number }> = [];
   const crowdZones = SAFE_ZONES.filter((z) => z.kind === 'crowd');
   crowdZones.forEach((zone, zi) => {
@@ -536,22 +747,62 @@ export function buildWorld(scene: THREE.Scene, textures: ProceduralTextureSet): 
       });
     }
   });
-  const crowdGeo = new THREE.CylinderGeometry(0.24, 0.28, 1.62, 6);
-  crowdGeo.translate(0, 0.81, 0);
+  const torsoGeo = new THREE.BoxGeometry(0.46, 0.86, 0.28);
+  torsoGeo.translate(0, 1.0, 0);
   const crowdMat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
-    roughness: 0.86,
+    roughness: 0.84,
     metalness: 0.04,
   });
-  const crowdInstancedMesh = new THREE.InstancedMesh(crowdGeo, crowdMat, crowdBaseTransforms.length);
-  const palette = [0x4c5d72, 0x6b5c4d, 0x52645a, 0x8d8272, 0x3b4049, 0x7b4f45];
+  const crowdInstancedMesh = new THREE.InstancedMesh(torsoGeo, crowdMat, crowdBaseTransforms.length);
+  const crowdLegsInst = new THREE.InstancedMesh(
+    new THREE.BoxGeometry(0.32, 0.62, 0.2).translate(0, 0.31, 0),
+    new THREE.MeshStandardMaterial({ color: 0x26292e, roughness: 0.9 }),
+    crowdBaseTransforms.length,
+  );
+  const crowdHeadsInst = new THREE.InstancedMesh(
+    new THREE.SphereGeometry(0.145, 8, 8).translate(0, 1.6, 0),
+    new THREE.MeshStandardMaterial({ color: 0xcba180, roughness: 0.7 }),
+    crowdBaseTransforms.length,
+  );
+  const crowdHairInst = new THREE.InstancedMesh(
+    new THREE.SphereGeometry(0.152, 8, 6, 0, Math.PI * 2, 0, Math.PI * 0.55).translate(0, 1.62, 0),
+    new THREE.MeshStandardMaterial({ color: 0x1d1c1a, roughness: 0.86 }),
+    crowdBaseTransforms.length,
+  );
+  const crowdShadowInst = new THREE.InstancedMesh(
+    new THREE.PlaneGeometry(1.15, 1.15).rotateX(-Math.PI / 2).translate(0, 0.032, 0),
+    new THREE.MeshBasicMaterial({ map: textures.contactShadow, transparent: true, depthWrite: false, opacity: 0.65 }),
+    crowdBaseTransforms.length,
+  );
+  const palette = [0x4c5d72, 0x6b5c4d, 0x52645a, 0x8d8272, 0x3f4754, 0x7b4f45];
   crowdBaseTransforms.forEach((_, idx) => {
     crowdInstancedMesh.setColorAt(idx, new THREE.Color(palette[idx % palette.length]));
   });
   if (crowdInstancedMesh.instanceColor) crowdInstancedMesh.instanceColor.needsUpdate = true;
-  root.add(crowdInstancedMesh);
+  root.add(crowdInstancedMesh, crowdLegsInst, crowdHeadsInst, crowdHairInst, crowdShadowInst);
 
-  // Subtle ground rings + vertical beacon pillars for interactables
+  // Subtle floating atmospheric dust / haze motes
+  const dustCount = 160;
+  const dustPos = new Float32Array(dustCount * 3);
+  for (let i = 0; i < dustCount; i++) {
+    dustPos[i * 3] = (Math.random() - 0.5) * 140;
+    dustPos[i * 3 + 1] = 0.8 + Math.random() * 14;
+    dustPos[i * 3 + 2] = -36 + Math.random() * 82;
+  }
+  const dustGeo = new THREE.BufferGeometry();
+  dustGeo.setAttribute('position', new THREE.BufferAttribute(dustPos, 3));
+  const dustMat = new THREE.PointsMaterial({
+    color: 0xe6dcc8,
+    size: 0.24,
+    transparent: true,
+    opacity: 0.35,
+    depthWrite: false,
+  });
+  const dustPoints = new THREE.Points(dustGeo, dustMat);
+  root.add(dustPoints);
+
+  // Interactable rings & soft vertical beams
   const interactableMarkers = new Map<
     string,
     { group: THREE.Group; ring: THREE.Mesh; beacon: THREE.Mesh }
@@ -559,7 +810,6 @@ export function buildWorld(scene: THREE.Scene, textures: ProceduralTextureSet): 
   for (const def of INTERACTABLES) {
     const group = new THREE.Group();
     group.position.set(def.x, 0.05, def.z);
-
     const color =
       def.kind === 'burn_barricade'
         ? 0xe05d38
@@ -568,9 +818,8 @@ export function buildWorld(scene: THREE.Scene, textures: ProceduralTextureSet): 
           : def.kind === 'exit_gate'
             ? 0x72b0f2
             : 0xe6b85c;
-
     const ring = new THREE.Mesh(
-      new THREE.RingGeometry(def.radius * 0.52, def.radius * 0.65, 24),
+      new THREE.RingGeometry(def.radius * 0.52, def.radius * 0.65, 28),
       new THREE.MeshBasicMaterial({
         color,
         transparent: true,
@@ -580,19 +829,17 @@ export function buildWorld(scene: THREE.Scene, textures: ProceduralTextureSet): 
       }),
     );
     ring.rotation.x = -Math.PI / 2;
-
     const beacon = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.18, 0.42, 3.6, 10, 1, true),
+      new THREE.CylinderGeometry(0.14, 0.42, 3.6, 12, 1, true),
       new THREE.MeshBasicMaterial({
         color,
         transparent: true,
-        opacity: 0.2,
+        opacity: 0.16,
         side: THREE.DoubleSide,
         depthWrite: false,
       }),
     );
     beacon.position.y = 1.8;
-
     group.add(ring, beacon);
     root.add(group);
     interactableMarkers.set(def.id, { group, ring, beacon });
@@ -601,59 +848,109 @@ export function buildWorld(scene: THREE.Scene, textures: ProceduralTextureSet): 
   const updateCrowdSway = (time: number) => {
     crowdBaseTransforms.forEach((c, i) => {
       dummy.position.set(c.x, 0, c.z);
-      dummy.rotation.set(Math.sin(time * 1.4 + c.phase) * 0.025, c.rotY, 0);
-      dummy.scale.set(1, c.scaleY + Math.sin(time * 2.1 + c.phase) * 0.015, 1);
+      dummy.rotation.set(Math.sin(time * 1.4 + c.phase) * 0.022, c.rotY, 0);
+      dummy.scale.set(1, c.scaleY + Math.sin(time * 2.1 + c.phase) * 0.012, 1);
       dummy.updateMatrix();
       crowdInstancedMesh.setMatrixAt(i, dummy.matrix);
+      crowdLegsInst.setMatrixAt(i, dummy.matrix);
+      crowdHeadsInst.setMatrixAt(i, dummy.matrix);
+      crowdHairInst.setMatrixAt(i, dummy.matrix);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      crowdShadowInst.setMatrixAt(i, dummy.matrix);
     });
     crowdInstancedMesh.instanceMatrix.needsUpdate = true;
+    crowdLegsInst.instanceMatrix.needsUpdate = true;
+    crowdHeadsInst.instanceMatrix.needsUpdate = true;
+    crowdHairInst.instanceMatrix.needsUpdate = true;
+    crowdShadowInst.instanceMatrix.needsUpdate = true;
+    dustPoints.rotation.y = Math.sin(time * 0.06) * 0.08;
   };
   updateCrowdSway(0);
 
   const applyTimeOfDay = (tod: TimeOfDay, blackout: boolean) => {
     if (tod === 'morning') {
-      scene.background = new THREE.Color(0x9fb4c7);
-      scene.fog = new THREE.FogExp2(0x9fb4c7, 0.0085);
-      sunLight.color.setHex(0xfff1d8);
-      sunLight.intensity = 1.55;
+      sky.uniforms.uTopColor.value.setHex(0x4b77a8);
+      sky.uniforms.uHorizonColor.value.setHex(0xdfd3be);
+      sky.uniforms.uBottomColor.value.setHex(0x6e685c);
+      sky.uniforms.uSunDir.value.set(0.6, 0.36, 0.55);
+      sky.uniforms.uSunColor.value.setHex(0xfff1cc);
+      sky.uniforms.uSunGlow.value = 1.0;
+      scene.fog = new THREE.FogExp2(0xc8c0b2, 0.0068);
+      sunLight.color.setHex(0xfff1d6);
+      sunLight.intensity = 1.75;
       sunLight.position.set(42, 58, 34);
-      hemiLight.color.setHex(0xdce8f5);
-      hemiLight.groundColor.setHex(0x5d574c);
-      hemiLight.intensity = 0.78;
-      fillLight.intensity = 0.34;
+      hemiLight.color.setHex(0xdde9f7);
+      hemiLight.groundColor.setHex(0x5d564b);
+      hemiLight.intensity = 0.82;
+      fillLight.intensity = 0.38;
       lampHeadMaterial.color.setHex(0x9ea09b);
+      lampHaloMat.opacity = 0.0;
+      monumentUplight.intensity = 0;
+      gateGlows.forEach((g) => (g.visible = false));
+      dustMat.color.setHex(0xede4d0);
+      dustMat.opacity = 0.32;
       streetLights.forEach((l) => (l.intensity = 0));
+      rebuildEnv('morning', 0x5c89b8, 0xd8cbb6, 0x5c564a);
     } else if (tod === 'dusk') {
-      scene.background = new THREE.Color(0x6b584d);
-      scene.fog = new THREE.FogExp2(0x6e5a4d, 0.013);
-      sunLight.color.setHex(0xffb478);
-      sunLight.intensity = 1.25;
+      sky.uniforms.uTopColor.value.setHex(0x2d354c);
+      sky.uniforms.uHorizonColor.value.setHex(0xd98c57);
+      sky.uniforms.uBottomColor.value.setHex(0x3a3029);
+      sky.uniforms.uSunDir.value.set(-0.85, 0.14, -0.35);
+      sky.uniforms.uSunColor.value.setHex(0xffb870);
+      sky.uniforms.uSunGlow.value = 1.25;
+      scene.fog = new THREE.FogExp2(0x82604c, 0.0096);
+      sunLight.color.setHex(0xffb370);
+      sunLight.intensity = 1.4;
       sunLight.position.set(-55, 22, -18);
-      hemiLight.color.setHex(0xb89c8a);
-      hemiLight.groundColor.setHex(0x3a322d);
-      hemiLight.intensity = 0.62;
-      fillLight.intensity = 0.28;
+      hemiLight.color.setHex(0xbe9a84);
+      hemiLight.groundColor.setHex(0x3a312b);
+      hemiLight.intensity = 0.66;
+      fillLight.intensity = 0.3;
       lampHeadMaterial.color.setHex(blackout ? 0x262421 : 0xffd58f);
-      streetLights.forEach((l) => (l.intensity = blackout ? 0 : 12));
+      lampHaloMat.opacity = blackout ? 0.0 : 0.62;
+      monumentUplight.intensity = blackout ? 0 : 12;
+      gateGlows.forEach((g) => (g.visible = !blackout));
+      dustMat.color.setHex(0xf2cfa2);
+      dustMat.opacity = 0.36;
+      streetLights.forEach((l) => (l.intensity = blackout ? 0 : 14));
+      rebuildEnv('dusk', 0x37415c, 0xcc8858, 0x38302a);
     } else {
-      const fogCol = blackout ? 0x0b0e14 : 0x1a2130;
-      scene.background = new THREE.Color(fogCol);
-      scene.fog = new THREE.FogExp2(fogCol, blackout ? 0.022 : 0.0145);
-      sunLight.color.setHex(0x8ba2c7);
-      sunLight.intensity = blackout ? 0.26 : 0.58;
+      const top = blackout ? 0x05070c : 0x0e1424;
+      const hor = blackout ? 0x10141c : 0x283044;
+      sky.uniforms.uTopColor.value.setHex(top);
+      sky.uniforms.uHorizonColor.value.setHex(hor);
+      sky.uniforms.uBottomColor.value.setHex(0x0c0e12);
+      sky.uniforms.uSunDir.value.set(0.32, 0.42, -0.78);
+      sky.uniforms.uSunColor.value.setHex(0xa8bce0);
+      sky.uniforms.uSunGlow.value = blackout ? 0.18 : 0.55;
+      scene.fog = new THREE.FogExp2(hor, blackout ? 0.017 : 0.011);
+      sunLight.color.setHex(0x8fa9cf);
+      sunLight.intensity = blackout ? 0.3 : 0.72;
       sunLight.position.set(25, 48, 22);
-      hemiLight.color.setHex(blackout ? 0x263142 : 0x4b5c78);
-      hemiLight.groundColor.setHex(0x181a1f);
-      hemiLight.intensity = blackout ? 0.32 : 0.52;
-      fillLight.intensity = blackout ? 0.14 : 0.26;
-      lampHeadMaterial.color.setHex(blackout ? 0x1e1f22 : 0xffdca0);
-      streetLights.forEach((l) => (l.intensity = blackout ? 0 : 20));
+      hemiLight.color.setHex(blackout ? 0x2a3548 : 0x526586);
+      hemiLight.groundColor.setHex(0x181b22);
+      hemiLight.intensity = blackout ? 0.36 : 0.6;
+      fillLight.intensity = blackout ? 0.16 : 0.34;
+      lampHeadMaterial.color.setHex(blackout ? 0x1e1f22 : 0xffe0a4);
+      lampHaloMat.opacity = blackout ? 0.0 : 0.72;
+      monumentUplight.intensity = blackout ? 0 : 18;
+      gateGlows.forEach((g) => (g.visible = !blackout));
+      dustMat.color.setHex(0xaab5c7);
+      dustMat.opacity = blackout ? 0.18 : 0.28;
+      streetLights.forEach((l) => (l.intensity = blackout ? 0 : 22));
+      rebuildEnv(blackout ? 'night-blackout' : 'night', top, hor, 0x161920);
     }
   };
 
   const applyQuality = (tier: QualityTier) => {
     const enableShadows = tier !== 'low';
+    envEnabled = tier !== 'low';
+    if (!envEnabled) scene.environment = null;
     sunLight.castShadow = enableShadows;
+    dustPoints.visible = tier === 'high';
+    haloGroup.visible = tier !== 'low';
     const size = tier === 'high' ? 1024 : 512;
     if (enableShadows && sunLight.shadow.mapSize.x !== size) {
       sunLight.shadow.mapSize.set(size, size);

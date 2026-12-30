@@ -50,6 +50,11 @@ export class HudController {
   private interactBar: HTMLDivElement | null = null;
   private crouchBtn: HTMLButtonElement | null = null;
   private touchInteractBtn: HTMLButtonElement | null = null;
+  private tutorialDismissed = false;
+  private tutorialCard: HTMLDivElement | null = null;
+  private tutorialStepEl: HTMLSpanElement | null = null;
+  private tutorialTextEl: HTMLDivElement | null = null;
+  private waypointChip: HTMLDivElement | null = null;
 
   constructor(root: HTMLElement, engine: GameEngine) {
     this.root = root;
@@ -148,6 +153,10 @@ export class HudController {
     this.interactBar = null;
     this.crouchBtn = null;
     this.touchInteractBtn = null;
+    this.tutorialCard = null;
+    this.tutorialStepEl = null;
+    this.tutorialTextEl = null;
+    this.waypointChip = null;
   }
 
   private buildTitleScreen(save: SaveData): void {
@@ -300,6 +309,7 @@ export class HudController {
 
       <div class="hud-top-center">
         <div class="countdown-box" id="countdown-box" style="display:none;"></div>
+        <div class="waypoint-chip" id="waypoint-chip" style="display:none;"></div>
         <div class="banner-toast" id="banner-toast" style="display:none;"></div>
       </div>
 
@@ -324,6 +334,14 @@ export class HudController {
         <div class="interact-action" id="interact-action"></div>
         <div class="interact-progress"><div id="interact-bar" style="width:0%"></div></div>
       </button>
+
+      <div class="tutorial-card hud-interactive" id="tutorial-card" style="display:none;">
+        <div class="tutorial-head">
+          <span class="tutorial-step" id="tutorial-step">引导</span>
+          <button class="tutorial-close" id="btn-dismiss-tutorial">关闭提示 ×</button>
+        </div>
+        <div id="tutorial-text"></div>
+      </div>
 
       <div class="joystick-base" id="joystick-base">
         <div class="joystick-knob" id="joystick-knob"></div>
@@ -352,6 +370,7 @@ export class HudController {
     this.statusPills = layer.querySelector('#status-pills');
     this.objList = layer.querySelector('#hud-objectives');
     this.countdownEl = layer.querySelector('#countdown-box');
+    this.waypointChip = layer.querySelector('#waypoint-chip');
     this.bannerEl = layer.querySelector('#banner-toast');
     this.starEls = Array.from(layer.querySelectorAll('#wanted-stars .star'));
     this.minimapCanvas = layer.querySelector('#minimap-canvas');
@@ -361,6 +380,14 @@ export class HudController {
     this.interactBar = layer.querySelector('#interact-bar');
     this.crouchBtn = layer.querySelector('#btn-touch-crouch');
     this.touchInteractBtn = layer.querySelector('#btn-touch-interact');
+    this.tutorialCard = layer.querySelector('#tutorial-card');
+    this.tutorialStepEl = layer.querySelector('#tutorial-step');
+    this.tutorialTextEl = layer.querySelector('#tutorial-text');
+
+    layer.querySelector('#btn-dismiss-tutorial')?.addEventListener('click', () => {
+      this.tutorialDismissed = true;
+      if (this.tutorialCard) this.tutorialCard.style.display = 'none';
+    });
 
     const input = this.engine.getInputManager();
     input.bindJoystickElements(
@@ -564,6 +591,25 @@ export class HudController {
         this.countdownEl.textContent = `撑过封锁倒计时 ${Math.ceil(snap.survivalRemaining)}s`;
       } else {
         this.countdownEl.style.display = 'none';
+      }
+    }
+
+    if (this.waypointChip) {
+      if (snap.waypoint) {
+        this.waypointChip.style.display = 'block';
+        this.waypointChip.textContent = `目标：${snap.waypoint.label} · ${snap.waypoint.distance}m`;
+      } else {
+        this.waypointChip.style.display = 'none';
+      }
+    }
+
+    if (this.tutorialCard && this.tutorialStepEl && this.tutorialTextEl) {
+      if (!this.tutorialDismissed && snap.tutorialHint && !snap.prompt) {
+        this.tutorialCard.style.display = 'block';
+        this.tutorialStepEl.textContent = snap.tutorialHint.step;
+        this.tutorialTextEl.textContent = snap.tutorialHint.text;
+      } else {
+        this.tutorialCard.style.display = 'none';
       }
     }
 

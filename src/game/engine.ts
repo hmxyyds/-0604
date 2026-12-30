@@ -153,6 +153,7 @@ export class GameEngine {
   private gasIntensity = 0;
   private shakeIntensity = 0;
   private spawnGraceTimer = 0;
+  private waypointArrow: THREE.Mesh;
 
   // Vault state
   private vaultTimer = 0;
@@ -225,7 +226,7 @@ export class GameEngine {
     this.camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.2, 240);
 
     this.textures = createProceduralTextures();
-    this.world = buildWorld(this.scene, this.textures);
+    this.world = buildWorld(this.scene, this.textures, this.renderer);
     this.scene.add(this.entityLayer);
 
     this.sound = new SoundEngine(this.saveData.settings.muted);
@@ -233,8 +234,31 @@ export class GameEngine {
     this.input.setSensitivity(this.saveData.settings.sensitivity);
     this.input.setActive(false);
 
-    this.playerRig = createHumanRig('student');
+    this.playerRig = createHumanRig('student', this.textures.contactShadow);
     this.scene.add(this.playerRig.group);
+
+    // Subtle 3D ground chevron arrow guiding the player toward the active objective
+    const arrowShape = new THREE.Shape();
+    arrowShape.moveTo(0, -0.58);
+    arrowShape.lineTo(0.36, 0.24);
+    arrowShape.lineTo(0, 0.02);
+    arrowShape.lineTo(-0.36, 0.24);
+    arrowShape.closePath();
+    const arrowGeo = new THREE.ShapeGeometry(arrowShape);
+    arrowGeo.rotateX(Math.PI / 2);
+    this.waypointArrow = new THREE.Mesh(
+      arrowGeo,
+      new THREE.MeshBasicMaterial({
+        color: 0xeeb84b,
+        transparent: true,
+        opacity: 0.78,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      }),
+    );
+    this.waypointArrow.position.set(0, 0.14, 0);
+    this.waypointArrow.visible = false;
+    this.scene.add(this.waypointArrow);
     // Optional glTF asset replacement hook (falls back seamlessly when unconfigured)
     void loadOptionalModel('student').then((model) => {
       if (!model || this.disposed) return;
@@ -244,8 +268,8 @@ export class GameEngine {
 
     this.applyQuality(this.saveData.settings.quality);
     this.chapter = CHAPTER_MAP[this.saveData.lastChapterId] ?? CHAPTER_MAP['chapter-1'];
-    this.world.applyTimeOfDay(this.chapter.timeOfDay, false);
     this.loadChapterScene(this.chapter, 'title');
+    this.world.applyTimeOfDay('morning', false);
 
     this.handleResize();
     window.addEventListener('resize', this.handleResize);
@@ -289,6 +313,7 @@ export class GameEngine {
     this.input.setActive(false);
     this.sound.updateTankRumble(null, false);
     this.endingState = null;
+    this.world.applyTimeOfDay('morning', false);
     this.pushHud(true);
   }
 
@@ -429,7 +454,7 @@ export class GameEngine {
     idx: number,
   ): void {
     const start = route[idx % route.length];
-    const rig = createHumanRig(role);
+    const rig = createHumanRig(role, this.textures.contactShadow);
     rig.group.position.set(start.x, 0, start.z);
     this.entityLayer.add(rig.group);
     this.guards.push({
@@ -486,22 +511,20 @@ export class GameEngine {
   private spawnGasCloud(x: number, z: number, maxAge = 24): void {
     const group = new THREE.Group();
     group.position.set(x, 0, z);
-    const puffMat = new THREE.MeshBasicMaterial({
-      color: 0xaab87a,
-      transparent: true,
-      opacity: 0.2,
-      depthWrite: false,
-    });
-    for (let i = 0; i < 6; i++) {
-      const a = (i / 6) * Math.PI * 2;
-      const r = i === 0 ? 0 : 2.2;
-      const mesh = new THREE.Mesh(
-        new THREE.SphereGeometry(i === 0 ? 3.2 : 2.3, 8, 6),
-        puffMat,
-      );
-      mesh.position.set(Math.cos(a) * r, 1.3 + (i % 2) * 0.5, Math.sin(a) * r);
-      mesh.scale.set(1.2, 0.72, 1.2);
-      group.add(mesh);
+    for (let i = 0; i < 4; i++) {
+      const a = (i / 4) * Math.PI * 2 + 0.3;
+      const r = i === 0 ? 0.1 : 2.1;
+      const spriteMat = new THREE.SpriteMaterial({
+        map: this.textures.softSmoke,
+        transparent: true,
+        opacity: 0.48,
+        depthWrite: false,
+      });
+      const sprite = new THREE.Sprite(spriteMat);
+      sprite.position.set(Math.cos(a) * r, 1.45 + (i % 2) * 0.6, Math.sin(a) * r);
+      const scale = i === 0 ? 9.2 : 6.8;
+      sprite.scale.set(scale, scale * 0.64, 1);
+      group.add(sprite);
     }
     this.entityLayer.add(group);
     this.gasClouds.push({
@@ -567,7 +590,9 @@ export class GameEngine {
       this.updateFollowCamera(dt);
     }
 
-    this.renderer.render(this.scene, this.camera);
+    if (this.mode !== 'paused') {
+      this.renderer.render(this.scene, this.camera);
+    }
 
     if (nowMs - this.lastHudPush >= 65) {
       this.lastHudPush = nowMs;
@@ -1379,7 +1404,7 @@ export class GameEngine {
     return [
       {
         id: 'obj-survive',
-        label: '在坦克与封锁下坚持至倒计时结束',
+        label: '坚持至封锁倒计时结束',
         done: this.survivalRemaining === 0,
         progressText: this.survivalRemaining === 0 ? '已完成' : '进行中',
       },
@@ -1452,6 +1477,98 @@ export class GameEngine {
     return items;
   }
 
+  private computeGuidance(): {
+    tutorialHint: { step: string; text: string } | null;
+    waypoint: { x: number; z: number; label: string; distance: number } | null;
+  } {
+    const mkWp = (x: number, z: number, label: string) => ({
+      x,
+      z,
+      label,
+      distance: Math.max(0, Math.round(distance2D(this.playerX, this.playerZ, x, z))),
+    });
+
+    if (this.chapter.id === 'chapter-1') {
+      const pendingPoster = this.interactStates.find((s) => s.def.kind === 'poster' && !s.completed);
+      if (pendingPoster) {
+        return {
+          tutorialHint: {
+            step: `引导 ${this.postersDone + 1}/3`,
+            text: '跟随脚下金色箭头前往北侧红墙公告栏，靠近后长按 E / 互动键张贴大字报；注意避开岗哨视线。',
+          },
+          waypoint: mkWp(pendingPoster.def.x, pendingPoster.def.z, pendingPoster.def.label),
+        };
+      }
+      if (this.momentum < this.chapter.targetMomentum) {
+        return {
+          tutorialHint: {
+            step: '引导 2/3',
+            text: '大字报已贴完！前往广场中央纪念碑北侧台阶，长按 E 读稿演讲攒满声势值（达到 100）。',
+          },
+          waypoint: mkWp(0, 9.2, '纪念碑演讲台'),
+        };
+      }
+      return {
+        tutorialHint: {
+          step: '引导 3/3',
+          text: '目标全部达成！跟随箭头退往西南角地下通道，长按 E 低调撤离即可通关并解锁下一关。',
+        },
+        waypoint: mkWp(-31, 33, '西侧地下通道撤离口'),
+      };
+    }
+
+    if (this.chapter.id === 'chapter-2') {
+      if (this.carryingSupply) {
+        return {
+          tutorialHint: {
+            step: '护送中',
+            text: '正背负补给（移速降低）。避开瓦斯与警棍兵，沿箭头送回广场西南角学生营地。',
+          },
+          waypoint: mkWp(-16.8, 12.2, '学生营地物资站'),
+        };
+      }
+      const nextSupply = this.interactStates.find((s) => s.def.kind === 'supply_pickup' && !s.completed);
+      if (nextSupply) {
+        return {
+          tutorialHint: {
+            step: `引导 ${this.suppliesDelivered + 1}/3`,
+            text: '前往胡同市民补给点搬运水与食物；若被通缉追击，可在胡同内院换市民外套立刻降 1 级。',
+          },
+          waypoint: mkWp(nextSupply.def.x, nextSupply.def.z, nextSupply.def.label),
+        };
+      }
+      return {
+        tutorialHint: {
+          step: '引导 3/3',
+          text: '2 份物资已全部送达！前往西侧地下通道低调撤离即可通关（亦可挑战点燃北口路障引坦克）。',
+        },
+        waypoint: mkWp(-31, 33, '西侧地下通道撤离口'),
+      };
+    }
+
+    // Chapter 3: guide straight toward nearest tank-proof refuge (underpass or hutong alley entrance)
+    if (this.wanted.level >= 4) {
+      const target =
+        this.playerX <= 0
+          ? { x: -31, z: 33, label: '西侧地下通道（躲避坦克）' }
+          : { x: 31, z: 33, label: '东侧地下通道（躲避坦克）' };
+      return {
+        tutorialHint: {
+          step: '生存引导',
+          text: '坦克无法进入两侧胡同窄巷！留意地面预警圈并及时退入胡同或地下通道，撑过倒计时即可通关。',
+        },
+        waypoint: mkWp(target.x, target.z, target.label),
+      };
+    }
+    return {
+      tutorialHint: {
+        step: '生存引导',
+        text: '保持隐蔽或绕行胡同周旋，倒计时归零即可达成「坚持到最后」结局。',
+      },
+      waypoint: mkWp(-31, 33, '地下通道安全区'),
+    };
+  }
+
   private pushHud(_force: boolean): void {
     const inUnderpass = SAFE_ZONES.some(
       (z) => z.kind === 'underpass' && distance2D(this.playerX, this.playerZ, z.x, z.z) <= z.radius,
@@ -1459,6 +1576,24 @@ export class GameEngine {
     const inCrowd = SAFE_ZONES.some(
       (z) => z.kind === 'crowd' && distance2D(this.playerX, this.playerZ, z.x, z.z) <= z.radius,
     );
+    const guidance = this.computeGuidance();
+
+    if (this.mode === 'playing' && guidance.waypoint && guidance.waypoint.distance > 3) {
+      const dx = guidance.waypoint.x - this.playerX;
+      const dz = guidance.waypoint.z - this.playerZ;
+      const len = Math.hypot(dx, dz) || 1;
+      const pulse = 1.38 + Math.sin(this.simTime * 5.2) * 0.14;
+      this.waypointArrow.visible = true;
+      this.waypointArrow.position.set(
+        this.playerX + (dx / len) * pulse,
+        0.14,
+        this.playerZ + (dz / len) * pulse,
+      );
+      this.waypointArrow.rotation.y = Math.atan2(-dx, -dz);
+    } else {
+      this.waypointArrow.visible = false;
+    }
+
     const snap: HudSnapshot = {
       mode: this.mode,
       chapter: this.chapter,
@@ -1484,6 +1619,8 @@ export class GameEngine {
       gasIntensity: this.gasIntensity,
       statusBanner: this.statusBanner,
       objectives: this.buildObjectives(),
+      tutorialHint: guidance.tutorialHint,
+      waypoint: guidance.waypoint,
       prompt: this.buildPrompt(),
       minimap: this.buildMinimap(),
       ending: this.endingState,

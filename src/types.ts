@@ -162,6 +162,8 @@ export interface HudSnapshot {
   gasIntensity: number;
   statusBanner: string | null;
   objectives: ObjectiveStatus[];
+  tutorialHint: { step: string; text: string } | null;
+  waypoint: { x: number; z: number; label: string; distance: number } | null;
   prompt: HudPrompt | null;
   minimap: MinimapEntity[];
   ending: {
