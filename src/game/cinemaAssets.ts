@@ -14,12 +14,14 @@ export interface CinemaLoadStatus {
   loaded: number;
   total: number;
   ready: boolean;
+  failed: number;
 }
 
 const cinemaStatus: CinemaLoadStatus = {
   loaded: 0,
   total: 0,
   ready: false,
+  failed: 0,
 };
 
 export function getCinemaLoadStatus(): CinemaLoadStatus {
@@ -56,50 +58,76 @@ function ensureUv1(root: THREE.Object3D, mat: THREE.MeshStandardMaterial): void 
   });
 }
 
-function loadCinemaTexture(
+function delay(ms: number): Promise<void> {
+  return new Promise((r) => setTimeout(r, ms));
+}
+
+async function loadCinemaTexture(
   url: string,
   repeatX: number,
   repeatY: number,
   isColor: boolean,
   maxAnisotropy: number,
+  retries = 2,
 ): Promise<THREE.Texture | null> {
-  return new Promise((resolve) => {
-    texLoader.load(
-      url,
-      (tex) => {
-        tex.wrapS = THREE.RepeatWrapping;
-        tex.wrapT = THREE.RepeatWrapping;
-        tex.repeat.set(repeatX, repeatY);
-        tex.anisotropy = Math.min(8, maxAnisotropy);
-        tex.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
-        tex.needsUpdate = true;
-        resolve(tex);
-      },
-      undefined,
-      () => resolve(null),
-    );
-  });
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    const tex = await new Promise<THREE.Texture | null>((resolve) => {
+      texLoader.load(
+        url,
+        (t) => {
+          t.wrapS = THREE.RepeatWrapping;
+          t.wrapT = THREE.RepeatWrapping;
+          t.repeat.set(repeatX, repeatY);
+          t.anisotropy = Math.min(8, maxAnisotropy);
+          t.colorSpace = isColor ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+          t.needsUpdate = true;
+          resolve(t);
+        },
+        undefined,
+        () => resolve(null),
+      );
+    });
+    if (tex) return tex;
+    if (attempt < retries) {
+      await delay(500 * (attempt + 1));
+    }
+  }
+  return null;
 }
 
-export function ensureCinemaHdri(tod: TimeOfDay): Promise<THREE.Texture | null> {
+export function ensureCinemaHdri(tod: TimeOfDay, retries = 2): Promise<THREE.Texture | null> {
   const key: keyof CinemaHdriSet = tod === 'morning' ? 'morning' : tod === 'dusk' ? 'dusk' : 'night';
   const existing = hdriPromises.get(key);
   if (existing) return existing;
 
   const url = `./cinema/hdri/${key}.hdr`;
-  const p = new Promise<THREE.Texture | null>((resolve) => {
-    rgbeLoader.load(
-      url,
-      (tex) => {
-        tex.mapping = THREE.EquirectangularReflectionMapping;
-        tex.needsUpdate = true;
-        loadedHdrs[key] = tex;
-        resolve(tex);
-      },
-      undefined,
-      () => resolve(null),
-    );
-  });
+  const p = (async () => {
+    for (let attempt = 0; attempt <= retries; attempt++) {
+      const tex = await new Promise<THREE.Texture | null>((resolve) => {
+        try {
+          rgbeLoader.load(
+            url,
+            (t) => {
+              t.mapping = THREE.EquirectangularReflectionMapping;
+              t.needsUpdate = true;
+              loadedHdrs[key] = t;
+              resolve(t);
+            },
+            undefined,
+            () => resolve(null),
+          );
+        } catch {
+          resolve(null);
+        }
+      });
+      if (tex) return tex;
+      if (attempt < retries) {
+        await delay(700 * (attempt + 1));
+      }
+    }
+    return null;
+  })();
+
   hdriPromises.set(key, p);
   return p;
 }
@@ -116,10 +144,10 @@ async function runWithConcurrency(jobs: Array<() => Promise<void>>, limit = 2): 
 }
 
 /**
- * Hero-first progressive cinema streamer: waits for core playable GLB models
- * (student, guard, tank, bicycle) to finish loading before fetching heavy HDRIs
- * and 2K PBR maps using a throttled 2-connection pool. Dusk/night HDRIs load
- * lazily only when needed so morning startup feels instantaneous.
+ * Hero-first progressive cinema streamer: waits briefly for core hero GLB models
+ * (student, guard, tank, bicycle) before streaming the 1K morning HDRI and 2K/1K PBR
+ * maps with automatic retry (handling transient GitHub Pages 503s), per-file progress,
+ * and balanced concurrency=2 pacing. Dusk/night HDRIs load lazily on demand.
  */
 export async function streamCinemaPack(options: {
   root: THREE.Object3D;
@@ -131,30 +159,49 @@ export async function streamCinemaPack(options: {
   const upgradeTargets = options.targets.filter((t) => CINEMA_BASES.has(t.baseName));
   const totalCount = 1 + upgradeTargets.length * 4;
   cinemaStatus.loaded = 0;
+  cinemaStatus.failed = 0;
   cinemaStatus.total = totalCount;
   cinemaStatus.ready = false;
 
   // Give hero characters & vehicles uninterrupted bandwidth first
-  await waitForHeroModels(2600);
-  await new Promise((r) => setTimeout(r, 180));
+  await waitForHeroModels(2000);
+  await delay(120);
 
-  // Fetch primary morning HDRI first so true IBL arrives promptly
-  await ensureCinemaHdri('morning');
-  cinemaStatus.loaded += 1;
-  options.onHdrReady({ ...loadedHdrs });
+  // Fetch fast 1K morning HDRI first so true IBL arrives promptly
+  const mHdr = await ensureCinemaHdri('morning');
+  if (mHdr) {
+    cinemaStatus.loaded += 1;
+    options.onHdrReady({ ...loadedHdrs });
+  } else {
+    cinemaStatus.failed += 1;
+    cinemaStatus.loaded += 1;
+  }
 
-  // Stream PBR maps with max 2 concurrent requests to avoid saturating the browser pool
+  // Build per-material streaming jobs and run 2 sets concurrently for smooth, resilient loading
   const jobs: Array<() => Promise<void>> = [];
   for (const t of upgradeTargets) {
     const prefix = `./cinema/textures/${t.baseName}`;
     jobs.push(async () => {
+      const loadAndTick = async (suffix: string, isColor: boolean) => {
+        const res = await loadCinemaTexture(
+          `${prefix}_${suffix}.webp`,
+          t.repeatX,
+          t.repeatY,
+          isColor,
+          maxAniso,
+        );
+        if (!res) cinemaStatus.failed += 1;
+        cinemaStatus.loaded += 1;
+        return res;
+      };
+
       const [albedo, normal, rough, ao] = await Promise.all([
-        loadCinemaTexture(`${prefix}_albedo.webp`, t.repeatX, t.repeatY, true, maxAniso),
-        loadCinemaTexture(`${prefix}_normal.webp`, t.repeatX, t.repeatY, false, maxAniso),
-        loadCinemaTexture(`${prefix}_roughness.webp`, t.repeatX, t.repeatY, false, maxAniso),
-        loadCinemaTexture(`${prefix}_ao.webp`, t.repeatX, t.repeatY, false, maxAniso),
+        loadAndTick('albedo', true),
+        loadAndTick('normal', false),
+        loadAndTick('roughness', false),
+        loadAndTick('ao', false),
       ]);
-      cinemaStatus.loaded += 4;
+
       if (albedo) t.material.map = albedo;
       if (rough) t.material.roughnessMap = rough;
       if (normal) {
@@ -168,13 +215,14 @@ export async function streamCinemaPack(options: {
         t.material.aoMap = ao;
         t.material.aoMapIntensity = 0.72;
       }
-      t.material.bumpMap = null;
-      t.material.needsUpdate = true;
+      if (albedo || rough || normal || ao) {
+        t.material.bumpMap = null;
+        t.material.needsUpdate = true;
+      }
     });
   }
 
-  // Run material packs 1-2 sets at a time (each set loads 4 maps -> gentle pacing)
-  await runWithConcurrency(jobs, 1);
+  await runWithConcurrency(jobs, 2);
   cinemaStatus.ready = true;
 }
 

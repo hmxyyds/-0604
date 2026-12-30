@@ -637,18 +637,20 @@ export class HudController {
     if (!this.titleAssetProgressEl) return;
     const { loaded, total } = snap.assetProgress;
     const cin = snap.cinemaProgress;
-    let text = '';
+    const parts: string[] = [];
     if (total > 0 && loaded < total) {
       const pct = Math.min(99, Math.round((loaded / total) * 100));
-      text = ` · 核心素材 ${loaded}/${total} (${pct}%)`;
-    } else if (cin.total > 0 && !cin.ready) {
-      const pct = Math.min(99, Math.round((cin.loaded / cin.total) * 100));
-      text = ` · 电影画质包加载中 ${cin.loaded}/${cin.total} (${pct}%)`;
-    } else if (cin.ready) {
-      text = ' · 电影画质已就绪';
-    } else if (total > 0) {
-      text = ' · 核心素材已就绪';
+      parts.push(`核心素材 ${loaded}/${total} (${pct}%)`);
     }
+    if (cin.total > 0 && !cin.ready) {
+      const pct = Math.min(99, Math.round((cin.loaded / cin.total) * 100));
+      parts.push(`电影画质包 ${cin.loaded}/${cin.total} (${pct}%)`);
+    } else if (cin.ready) {
+      parts.push(cin.failed ? `电影画质已就绪（${cin.failed} 项回退默认）` : '电影画质已就绪');
+    } else if (total > 0 && loaded >= total) {
+      parts.push('核心素材已就绪');
+    }
+    const text = parts.length > 0 ? ` · ${parts.join(' · ')}` : '';
     if (text !== this.lastAssetProgressText) {
       this.lastAssetProgressText = text;
       this.titleAssetProgressEl.textContent = text;

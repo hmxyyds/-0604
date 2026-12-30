@@ -284,7 +284,7 @@ export interface HudSnapshot {
   headBob: boolean;
   threatArcs: ThreatArc[];
   assetProgress: { loaded: number; total: number };
-  cinemaProgress: { loaded: number; total: number; ready: boolean };
+  cinemaProgress: { loaded: number; total: number; ready: boolean; failed?: number };
 }
 
 export interface ThreatArc {

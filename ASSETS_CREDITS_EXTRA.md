@@ -71,13 +71,13 @@ CC BY 3.0 署名文案（bus、megaphone，保留在仓库 credits 中即可）�
 
 ## 第四批（电影级实时 PBR 包 · 全部 Poly Haven CC0）
 
-异步流式加载于 `public/cinema/`（总计约 25 MB），不影响核心 ~5 MB 首屏秒开。
+异步流式加载于 `public/cinema/`（总计约 12 MB；首屏仅按需加载约 8.5 MB 清晨包），不影响核心 ~5 MB 首屏秒开。
 
 ### 线性 HDRI 环境天空盒（`public/cinema/hdri/`）
 
 | 文件 | 来源与作者 | 分辨率 / 大小 | 许可证 |
 | --- | --- | --- | --- |
-| `morning.hdr` | Poly Haven `zhengyang_gate`（Greg Zaal，https://polyhaven.com/a/zhengyang_gate ） | 2K / 5.70 MB | CC0 1.0 |
+| `morning.hdr` | Poly Haven `zhengyang_gate`（Greg Zaal，https://polyhaven.com/a/zhengyang_gate ） | 1K / 1.39 MB | CC0 1.0 |
 | `dusk.hdr` | Poly Haven `sunset_jhbcentral`（Greg Zaal, Dimitrios Savva，https://polyhaven.com/a/sunset_jhbcentral ） | 1K / 1.50 MB | CC0 1.0 |
 | `night.hdr` | Poly Haven `cobblestone_street_night`（Greg Zaal, Jenelle van Heerden，https://polyhaven.com/a/cobblestone_street_night ） | 1K / 1.68 MB | CC0 1.0 |
 
