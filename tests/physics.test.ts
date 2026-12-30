@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { INITIAL_BARRICADES, STATIC_COLLIDERS } from '../src/game/constants.ts';
+import { CHAPTERS } from '../src/game/chapters.ts';
+import { BIKE_CONSTANTS, INITIAL_BARRICADES, STATIC_COLLIDERS } from '../src/game/constants.ts';
 import {
   findNearestVaultableBarricade,
   hasLineOfSight,
@@ -46,5 +47,19 @@ describe('physics and tank exclusion', () => {
 
     const none = findNearestVaultableBarricade(0, 0, 2.0, INITIAL_BARRICADES);
     expect(none).toBeNull();
+  });
+
+  it('places all chapter bicycle spawns outside solid obstacles', () => {
+    const all = [...STATIC_COLLIDERS, ...INITIAL_BARRICADES];
+    for (const ch of CHAPTERS) {
+      expect(ch.bicycleSpawns.length).toBeGreaterThan(0);
+      for (const pt of ch.bicycleSpawns) {
+        const resolved = resolveCircleCollisions(pt.x, pt.z, BIKE_CONSTANTS.radius, all, {
+          isTank: false,
+          allowVaultBypass: false,
+        });
+        expect(Math.hypot(resolved.x - pt.x, resolved.z - pt.z)).toBeLessThan(0.05);
+      }
+    }
   });
 });

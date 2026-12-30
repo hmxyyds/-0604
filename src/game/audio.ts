@@ -219,6 +219,29 @@ export class SoundEngine {
     osc.stop(now + 1.0);
   }
 
+  public playBikeBell(): void {
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    [0, 0.14].forEach((offset) => {
+      if (!this.ctx || !this.masterGain) return;
+      [1860, 2790].forEach((freq, idx) => {
+        if (!this.ctx || !this.masterGain) return;
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.type = 'sine';
+        const t = now + offset;
+        osc.frequency.setValueAtTime(freq, t);
+        gain.gain.setValueAtTime(0.001, t);
+        gain.gain.linearRampToValueAtTime(idx === 0 ? 0.08 : 0.035, t + 0.008);
+        gain.gain.exponentialRampToValueAtTime(0.001, t + 0.34);
+        osc.connect(gain);
+        gain.connect(this.masterGain);
+        osc.start(t);
+        osc.stop(t + 0.36);
+      });
+    });
+  }
+
   public dispose(): void {
     try {
       this.engineOsc?.stop();

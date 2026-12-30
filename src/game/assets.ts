@@ -1,64 +1,100 @@
 import type * as THREE from 'three';
 
-/**
- * Optional glTF (.glb) asset swap registry.
- * Place optimized .glb files under public/models/ and map their keys here
- * to replace procedural realistic meshes without changing gameplay code.
- */
-export const OPTIONAL_MODEL_URLS: Partial<Record<ModelAssetKey, string>> = {
-  // Example future upgrades:
-  // student: './models/student.glb',
-  // tank: './models/tank.glb',
-  // apc: './models/apc.glb',
-};
-
 export type ModelAssetKey =
   | 'student'
-  | 'citizen'
   | 'guard'
-  | 'baton'
+  | 'baton_prop'
+  | 'citizen'
+  | 'citizen2'
   | 'apc'
-  | 'tank';
+  | 'tank'
+  | 'bicycle';
 
-const cache = new Map<string, Promise<THREE.Object3D | null>>();
+export interface LoadedGltfAsset {
+  scene: THREE.Object3D;
+  animations: THREE.AnimationClip[];
+}
 
-/**
- * Loads an optional external .glb asset if configured, returning a cloned Object3D
- * or null so the caller seamlessly falls back to its procedural realistic model.
- */
-export async function loadOptionalModel(key: ModelAssetKey): Promise<THREE.Object3D | null> {
-  const url = OPTIONAL_MODEL_URLS[key];
-  if (!url) return null;
+export const MODEL_URLS: Record<ModelAssetKey, string> = {
+  student: './models/student.glb',
+  guard: './models/guard.glb',
+  baton_prop: './models/baton.glb',
+  citizen: './models/citizen.glb',
+  citizen2: './models/citizen2.glb',
+  apc: './models/apc.glb',
+  tank: './models/tank.glb',
+  bicycle: './models/bicycle.glb',
+};
 
-  let pending = cache.get(url);
-  if (!pending) {
-    pending = (async () => {
+const SKINNED_KEYS = new Set<ModelAssetKey>(['student', 'guard', 'citizen', 'tank']);
+const cache = new Map<ModelAssetKey, Promise<LoadedGltfAsset | null>>();
+let loaderPromise: Promise<{
+  loader: import('three/examples/jsm/loaders/GLTFLoader.js').GLTFLoader;
+  skeletonClone: (obj: THREE.Object3D) => THREE.Object3D;
+} | null> | null = null;
+
+async function getConfiguredLoader() {
+  if (!loaderPromise) {
+    loaderPromise = (async () => {
       try {
-        const { GLTFLoader } = await import('three/examples/jsm/loaders/GLTFLoader.js');
+        const [{ GLTFLoader }, { MeshoptDecoder }, SkeletonUtils] = await Promise.all([
+          import('three/examples/jsm/loaders/GLTFLoader.js'),
+          import('three/examples/jsm/libs/meshopt_decoder.module.js'),
+          import('three/examples/jsm/utils/SkeletonUtils.js'),
+        ]);
+        await MeshoptDecoder.ready;
         const loader = new GLTFLoader();
-        return await new Promise<THREE.Object3D | null>((resolve) => {
-          loader.load(
-            url,
-            (gltf) => {
-              gltf.scene.traverse((child) => {
-                if ((child as THREE.Mesh).isMesh) {
-                  child.castShadow = true;
-                  child.receiveShadow = true;
-                }
-              });
-              resolve(gltf.scene);
-            },
-            undefined,
-            () => resolve(null),
-          );
-        });
+        loader.setMeshoptDecoder(MeshoptDecoder);
+        return { loader, skeletonClone: SkeletonUtils.clone };
       } catch {
         return null;
       }
     })();
-    cache.set(url, pending);
+  }
+  return loaderPromise;
+}
+
+/**
+ * Loads a meshopt-compressed glTF (.glb) asset with proper SkeletonUtils cloning
+ * for skinned characters/tanks so multiple instances animate independently.
+ */
+export async function loadGltfAsset(key: ModelAssetKey): Promise<LoadedGltfAsset | null> {
+  const url = MODEL_URLS[key];
+  let pending = cache.get(key);
+  if (!pending) {
+    pending = (async () => {
+      const ctx = await getConfiguredLoader();
+      if (!ctx) return null;
+      return new Promise<LoadedGltfAsset | null>((resolve) => {
+        ctx.loader.load(
+          url,
+          (gltf) => {
+            gltf.scene.traverse((child) => {
+              if ((child as THREE.Mesh).isMesh) {
+                child.castShadow = true;
+                child.receiveShadow = true;
+              }
+            });
+            resolve({ scene: gltf.scene, animations: gltf.animations ?? [] });
+          },
+          undefined,
+          () => resolve(null),
+        );
+      });
+    })();
+    cache.set(key, pending);
   }
 
   const base = await pending;
-  return base ? base.clone(true) : null;
+  if (!base) return null;
+  const ctx = await getConfiguredLoader();
+  if (!ctx) return null;
+  const cloned = SKINNED_KEYS.has(key) ? ctx.skeletonClone(base.scene) : base.scene.clone(true);
+  return { scene: cloned, animations: base.animations };
+}
+
+/** Backwards-compatible helper returning only the cloned scene */
+export async function loadOptionalModel(key: ModelAssetKey): Promise<THREE.Object3D | null> {
+  const res = await loadGltfAsset(key);
+  return res ? res.scene : null;
 }

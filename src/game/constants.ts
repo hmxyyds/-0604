@@ -35,11 +35,23 @@ export const PLAYER_CONSTANTS = {
   disguiseDurationSeconds: 10,
 } as const;
 
+export const BIKE_CONSTANTS = {
+  radius: 0.56,
+  mountRadius: 2.6,
+  cruiseSpeed: 9.8,
+  sprintSpeed: 13.4,
+  carryMultiplier: 0.88,
+  tearGasMultiplier: 0.74,
+  staminaDrainPerSec: 15,
+  damageReduction: 0.55,
+  wheelRadius: 0.34,
+} as const;
+
 export const ENEMY_CONSTANTS = {
   guardRadius: 0.5,
   guardPatrolSpeed: 2.4,
   guardAlertSpeed: 4.1,
-  batonChaseSpeed: 6.2,
+  batonChaseSpeed: 5.5,
   guardSightRange: 20,
   guardSightCos: Math.cos((58 * Math.PI) / 180),
   apcRadius: 2.0,
@@ -53,9 +65,9 @@ export const ENEMY_CONSTANTS = {
   tankBlastRadius: 4.4,
   tankBlastDamage: 24,
   batonHitCooldown: 1.25,
-  batonDamage: 14,
+  batonDamage: 12,
   gasRadius: 6.4,
-  gasDamagePerSec: 4.5,
+  gasDamagePerSec: 3.0,
 } as const;
 
 export const WANTED_CONSTANTS = {

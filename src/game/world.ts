@@ -8,6 +8,12 @@ import {
   STATIC_COLLIDERS,
 } from './constants.ts';
 import type { ProceduralTextureSet } from './textures.ts';
+import {
+  type CrowdGlbCluster,
+  type PbrMaterialTarget,
+  loadGlbCrowdClusters,
+  upgradeMaterialsWithWebp,
+} from './pbrLoader.ts';
 
 export interface WorldHandles {
   root: THREE.Group;
@@ -22,7 +28,7 @@ export interface WorldHandles {
   fillLight: THREE.DirectionalLight;
   applyTimeOfDay: (tod: TimeOfDay, blackout: boolean) => void;
   applyQuality: (tier: QualityTier) => void;
-  updateCrowdSway: (time: number) => void;
+  updateCrowdSway: (time: number, dt?: number) => void;
   resetBarricades: () => void;
   burnBarricadeVisual: (id: string) => THREE.Object3D;
 }
@@ -627,8 +633,8 @@ export function buildWorld(
     barricadeMeshes.set(bar.id, m);
   }
 
-  // Notice boards on north red wall
-  const boardMat = new THREE.MeshStandardMaterial({ color: 0x2c241e, roughness: 0.9 });
+  // Notice boards on north red wall (uses real poster_board WebP PBR texture when loaded)
+  const boardMat = new THREE.MeshStandardMaterial({ color: 0xe6dfd0, roughness: 0.92, metalness: 0.02 });
   for (const bx of [-29, 29]) {
     const board = new THREE.Mesh(new THREE.BoxGeometry(5.4, 3.2, 0.25), boardMat);
     board.position.set(bx, 2.2, -36.25);
@@ -845,29 +851,57 @@ export function buildWorld(
     interactableMarkers.set(def.id, { group, ring, beacon });
   }
 
-  const updateCrowdSway = (time: number) => {
-    crowdBaseTransforms.forEach((c, i) => {
-      dummy.position.set(c.x, 0, c.z);
-      dummy.rotation.set(Math.sin(time * 1.4 + c.phase) * 0.022, c.rotY, 0);
-      dummy.scale.set(1, c.scaleY + Math.sin(time * 2.1 + c.phase) * 0.012, 1);
-      dummy.updateMatrix();
-      crowdInstancedMesh.setMatrixAt(i, dummy.matrix);
-      crowdLegsInst.setMatrixAt(i, dummy.matrix);
-      crowdHeadsInst.setMatrixAt(i, dummy.matrix);
-      crowdHairInst.setMatrixAt(i, dummy.matrix);
-      dummy.rotation.set(0, 0, 0);
-      dummy.scale.set(1, 1, 1);
-      dummy.updateMatrix();
-      crowdShadowInst.setMatrixAt(i, dummy.matrix);
-    });
-    crowdInstancedMesh.instanceMatrix.needsUpdate = true;
-    crowdLegsInst.instanceMatrix.needsUpdate = true;
-    crowdHeadsInst.instanceMatrix.needsUpdate = true;
-    crowdHairInst.instanceMatrix.needsUpdate = true;
-    crowdShadowInst.instanceMatrix.needsUpdate = true;
+  // Real 1024px WebP PBR textures (with seamless procedural fallback at frame 0)
+  const pbrTargets: PbrMaterialTarget[] = [
+    { material: groundMat, baseName: 'square_paver', repeatX: 45, repeatY: 33, normalScale: 0.35, skipNormalOnLow: true },
+    { material: roadMat, baseName: 'asphalt_road', repeatX: 28, repeatY: 3, normalScale: 0.6, skipNormalOnLow: true },
+    { material: redWallMat, baseName: 'red_wall', repeatX: 4, repeatY: 1, normalScale: 0.65 },
+    { material: hutongMat, baseName: 'hutong_brick', repeatX: 3, repeatY: 1.5, normalScale: 0.85 },
+    { material: goldTileMat, baseName: 'gold_tile', repeatX: 8, repeatY: 3, normalScale: 0.7 },
+    { material: marbleMat, baseName: 'marble', repeatX: 2, repeatY: 1, normalScale: 0.4, skipNormalOnLow: true },
+    { material: barricadeMat, baseName: 'concrete_barricade', repeatX: 1, repeatY: 1, normalScale: 0.65 },
+    { material: boardMat, baseName: 'poster_board', repeatX: 1, repeatY: 1, normalScale: 0.3 },
+  ];
+  let currentTier: QualityTier = 'medium';
+  let glbCrowd: CrowdGlbCluster | null = null;
+  upgradeMaterialsWithWebp(pbrTargets, true);
+  void loadGlbCrowdClusters(crowdBaseTransforms, root, (cluster) => {
+    glbCrowd = cluster;
+    const useGlbCrowd = currentTier !== 'low';
+    glbCrowd.root.visible = useGlbCrowd;
+    crowdInstancedMesh.visible = !useGlbCrowd;
+    crowdLegsInst.visible = !useGlbCrowd;
+    crowdHeadsInst.visible = !useGlbCrowd;
+    crowdHairInst.visible = !useGlbCrowd;
+  });
+
+  const updateCrowdSway = (time: number, dt = 0.016) => {
+    if (glbCrowd && glbCrowd.root.visible) {
+      for (const m of glbCrowd.mixers) m.update(dt);
+    } else {
+      crowdBaseTransforms.forEach((c, i) => {
+        dummy.position.set(c.x, 0, c.z);
+        dummy.rotation.set(Math.sin(time * 1.4 + c.phase) * 0.022, c.rotY, 0);
+        dummy.scale.set(1, c.scaleY + Math.sin(time * 2.1 + c.phase) * 0.012, 1);
+        dummy.updateMatrix();
+        crowdInstancedMesh.setMatrixAt(i, dummy.matrix);
+        crowdLegsInst.setMatrixAt(i, dummy.matrix);
+        crowdHeadsInst.setMatrixAt(i, dummy.matrix);
+        crowdHairInst.setMatrixAt(i, dummy.matrix);
+        dummy.rotation.set(0, 0, 0);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        crowdShadowInst.setMatrixAt(i, dummy.matrix);
+      });
+      crowdInstancedMesh.instanceMatrix.needsUpdate = true;
+      crowdLegsInst.instanceMatrix.needsUpdate = true;
+      crowdHeadsInst.instanceMatrix.needsUpdate = true;
+      crowdHairInst.instanceMatrix.needsUpdate = true;
+      crowdShadowInst.instanceMatrix.needsUpdate = true;
+    }
     dustPoints.rotation.y = Math.sin(time * 0.06) * 0.08;
   };
-  updateCrowdSway(0);
+  updateCrowdSway(0, 0.016);
 
   const applyTimeOfDay = (tod: TimeOfDay, blackout: boolean) => {
     if (tod === 'morning') {
@@ -945,12 +979,27 @@ export function buildWorld(
   };
 
   const applyQuality = (tier: QualityTier) => {
+    currentTier = tier;
     const enableShadows = tier !== 'low';
     envEnabled = tier !== 'low';
     if (!envEnabled) scene.environment = null;
     sunLight.castShadow = enableShadows;
     dustPoints.visible = tier === 'high';
     haloGroup.visible = tier !== 'low';
+    for (const t of pbrTargets) {
+      if (t.loadedNormal && t.skipNormalOnLow) {
+        t.material.normalMap = tier === 'low' ? null : t.loadedNormal;
+        t.material.needsUpdate = true;
+      }
+    }
+    if (glbCrowd) {
+      const useGlbCrowd = tier !== 'low';
+      glbCrowd.root.visible = useGlbCrowd;
+      crowdInstancedMesh.visible = !useGlbCrowd;
+      crowdLegsInst.visible = !useGlbCrowd;
+      crowdHeadsInst.visible = !useGlbCrowd;
+      crowdHairInst.visible = !useGlbCrowd;
+    }
     const size = tier === 'high' ? 1024 : 512;
     if (enableShadows && sunLight.shadow.mapSize.x !== size) {
       sunLight.shadow.mapSize.set(size, size);

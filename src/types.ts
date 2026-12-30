@@ -106,6 +106,7 @@ export interface ChapterDef {
   initialBatonGuards: number;
   initialApcs: number;
   initialTanks: number;
+  bicycleSpawns: Vec2[];
   summary: string;
   objectiveSummary: string;
   briefing: string;
@@ -123,7 +124,7 @@ export interface HudPrompt {
   id: string;
   label: string;
   actionLabel: string;
-  kind: InteractableDef['kind'];
+  kind: InteractableDef['kind'] | 'bicycle';
   progress: number;
   isRadical: boolean;
   cooldownLeft: number;
@@ -132,7 +133,7 @@ export interface HudPrompt {
 export interface MinimapEntity {
   x: number;
   z: number;
-  kind: 'player' | 'guard' | 'baton' | 'apc' | 'tank' | 'objective' | 'underpass' | 'jacket' | 'crowd' | 'gas' | 'camp';
+  kind: 'player' | 'guard' | 'baton' | 'apc' | 'tank' | 'bicycle' | 'objective' | 'underpass' | 'jacket' | 'crowd' | 'gas' | 'camp';
   yaw?: number;
   alerted?: boolean;
 }
@@ -153,6 +154,7 @@ export interface HudSnapshot {
   elapsedSeconds: number;
   survivalRemaining: number | null;
   isCrouching: boolean;
+  isRidingBike: boolean;
   isHiddenInCrowd: boolean;
   isInUnderpass: boolean;
   isCarryingSupply: boolean;

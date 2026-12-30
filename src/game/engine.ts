@@ -13,11 +13,11 @@ import type {
   WantedLevel,
   WorldInteractableState,
 } from '../types.ts';
-import { loadOptionalModel } from './assets.ts';
 import { SoundEngine } from './audio.ts';
 import { CHAPTER_MAP, ENDINGS } from './chapters.ts';
 import {
   APC_STOP_POINTS,
+  BIKE_CONSTANTS,
   ENEMY_CONSTANTS,
   GUARD_PATROL_ROUTES,
   INITIAL_BARRICADES,
@@ -29,6 +29,18 @@ import {
   TANK_PATROL_WAYPOINTS,
   WANTED_CONSTANTS,
 } from './constants.ts';
+import {
+  type BicycleRig,
+  type GltfApcController,
+  type GltfHumanController,
+  type GltfTankController,
+  createBicycleRig,
+  stepGltfHuman,
+  upgradeApcWithGlb,
+  upgradeBicycleWithGlb,
+  upgradeHumanWithGlb,
+  upgradeTankWithGlb,
+} from './glbRigs.ts';
 import { InputManager } from './input.ts';
 import {
   type ApcRig,
@@ -66,6 +78,7 @@ interface GuardAgent {
   id: string;
   role: 'guard' | 'baton';
   rig: ArticulatedHuman;
+  gltfCtrl: GltfHumanController | null;
   x: number;
   z: number;
   yaw: number;
@@ -80,6 +93,7 @@ interface GuardAgent {
 interface ApcAgent {
   id: string;
   rig: ApcRig;
+  gltfCtrl: GltfApcController | null;
   x: number;
   z: number;
   yaw: number;
@@ -91,6 +105,7 @@ interface ApcAgent {
 interface TankAgent {
   id: string;
   rig: TankRig;
+  gltfCtrl: GltfTankController | null;
   x: number;
   z: number;
   yaw: number;
@@ -106,6 +121,15 @@ interface TankAgent {
     mesh: THREE.Mesh;
     ring: THREE.Mesh;
   } | null;
+}
+
+interface BicycleAgent {
+  id: string;
+  rig: BicycleRig;
+  x: number;
+  z: number;
+  yaw: number;
+  wheelAngle: number;
 }
 
 interface GasCloud {
@@ -141,6 +165,7 @@ export class GameEngine {
 
   // Player state
   private playerRig: ArticulatedHuman;
+  private studentGltf: GltfHumanController | null = null;
   private playerX = -16;
   private playerZ = 16;
   private playerYaw = Math.PI;
@@ -148,6 +173,8 @@ export class GameEngine {
   private hp: number = PLAYER_CONSTANTS.maxHp;
   private stamina: number = PLAYER_CONSTANTS.maxStamina;
   private carryingSupply = false;
+  private mountedBikeId: string | null = null;
+  private prevInteractHeld = false;
   private disguiseTimer = 0;
   private hitFlash = 0;
   private gasIntensity = 0;
@@ -189,6 +216,7 @@ export class GameEngine {
   private guards: GuardAgent[] = [];
   private apcs: ApcAgent[] = [];
   private tanks: TankAgent[] = [];
+  private bicycles: BicycleAgent[] = [];
   private gasClouds: GasCloud[] = [];
   private debrisBursts: DebrisBurst[] = [];
   private entityLayer = new THREE.Group();
@@ -259,11 +287,9 @@ export class GameEngine {
     this.waypointArrow.position.set(0, 0.14, 0);
     this.waypointArrow.visible = false;
     this.scene.add(this.waypointArrow);
-    // Optional glTF asset replacement hook (falls back seamlessly when unconfigured)
-    void loadOptionalModel('student').then((model) => {
-      if (!model || this.disposed) return;
-      this.playerRig.group.clear();
-      this.playerRig.group.add(model);
+    void upgradeHumanWithGlb(this.playerRig, 'student').then((ctrl) => {
+      if (!ctrl || this.disposed) return;
+      this.studentGltf = ctrl;
     });
 
     this.applyQuality(this.saveData.settings.quality);
@@ -362,8 +388,10 @@ export class GameEngine {
     this.guards = [];
     this.apcs = [];
     this.tanks = [];
+    this.bicycles = [];
     this.gasClouds = [];
     this.debrisBursts = [];
+    this.mountedBikeId = null;
     while (this.entityLayer.children.length > 0) {
       this.entityLayer.remove(this.entityLayer.children[0]);
     }
@@ -392,6 +420,8 @@ export class GameEngine {
     this.playerRig.group.rotation.y = this.playerYaw;
     this.playerRig.shirtMat.color.setHex(0xd9d4c7);
     this.playerRig.carryPack.visible = false;
+    this.mountedBikeId = null;
+    this.prevInteractHeld = false;
 
     this.hp = PLAYER_CONSTANTS.maxHp;
     this.stamina = PLAYER_CONSTANTS.maxStamina;
@@ -441,11 +471,31 @@ export class GameEngine {
     for (let i = 0; i < def.initialTanks; i++) {
       this.spawnTank(i % 2 === 0 ? ROAD_BOUNDS.westEntryX : ROAD_BOUNDS.eastEntryX, ROAD_BOUNDS.centerZ, i);
     }
+    def.bicycleSpawns.forEach((pt, idx) => {
+      this.spawnBicycle(pt.x, pt.z, idx === 0 ? def.playerYaw : 0, idx);
+    });
 
     if (def.spawnTearGasOnStart) {
       this.spawnGasCloud(-14, -17, 45);
       this.spawnGasCloud(14, -17, 45);
     }
+  }
+
+  private spawnBicycle(x: number, z: number, yaw: number, idx: number): void {
+    const rig = createBicycleRig(this.textures.contactShadow);
+    rig.group.position.set(x, 0, z);
+    rig.group.rotation.y = yaw;
+    this.entityLayer.add(rig.group);
+    const agent: BicycleAgent = {
+      id: `bike-${idx}`,
+      rig,
+      x,
+      z,
+      yaw,
+      wheelAngle: 0,
+    };
+    this.bicycles.push(agent);
+    void upgradeBicycleWithGlb(rig);
   }
 
   private spawnGuard(
@@ -457,10 +507,11 @@ export class GameEngine {
     const rig = createHumanRig(role, this.textures.contactShadow);
     rig.group.position.set(start.x, 0, start.z);
     this.entityLayer.add(rig.group);
-    this.guards.push({
+    const agent: GuardAgent = {
       id: `${role}-${idx}-${this.guards.length}`,
       role,
       rig,
+      gltfCtrl: null,
       x: start.x,
       z: start.z,
       yaw: 0,
@@ -470,6 +521,10 @@ export class GameEngine {
       hitCooldown: 0,
       lastKnownX: start.x,
       lastKnownZ: start.z,
+    };
+    this.guards.push(agent);
+    void upgradeHumanWithGlb(rig, role).then((ctrl) => {
+      if (ctrl && !this.disposed) agent.gltfCtrl = ctrl;
     });
   }
 
@@ -477,15 +532,20 @@ export class GameEngine {
     const rig = createApcRig(this.textures);
     rig.group.position.set(x, 0, z);
     this.entityLayer.add(rig.group);
-    this.apcs.push({
+    const agent: ApcAgent = {
       id: `apc-${idx}-${this.apcs.length}`,
       rig,
+      gltfCtrl: null,
       x,
       z,
       yaw: x < targetX ? -Math.PI / 2 : Math.PI / 2,
       targetX,
       targetZ,
       gasCooldown: 8 + idx * 5,
+    };
+    this.apcs.push(agent);
+    void upgradeApcWithGlb(rig).then((ctrl) => {
+      if (ctrl && !this.disposed) agent.gltfCtrl = ctrl;
     });
   }
 
@@ -495,9 +555,10 @@ export class GameEngine {
     const yaw = x < 0 ? -Math.PI / 2 : Math.PI / 2;
     rig.group.rotation.y = yaw;
     this.entityLayer.add(rig.group);
-    this.tanks.push({
+    const agent: TankAgent = {
       id: `tank-${idx}-${this.tanks.length}`,
       rig,
+      gltfCtrl: null,
       x,
       z,
       yaw,
@@ -505,6 +566,10 @@ export class GameEngine {
       waypointIdx: x < 0 ? 1 : 3,
       blastCooldown: 2.5 + idx * 1.4,
       activeWarning: null,
+    };
+    this.tanks.push(agent);
+    void upgradeTankWithGlb(rig).then((ctrl) => {
+      if (ctrl && !this.disposed) agent.gltfCtrl = ctrl;
     });
   }
 
@@ -581,12 +646,12 @@ export class GameEngine {
 
     if (this.mode === 'title') {
       this.simTime += dt;
-      this.world.updateCrowdSway(this.simTime);
+      this.world.updateCrowdSway(this.simTime, dt);
       this.updateTitleCamera();
     } else if (this.mode === 'playing') {
       this.simTime += dt;
       this.stepSimulation(dt);
-      this.world.updateCrowdSway(this.simTime);
+      this.world.updateCrowdSway(this.simTime, dt);
       this.updateFollowCamera(dt);
     }
 
@@ -608,6 +673,41 @@ export class GameEngine {
     this.camera.lookAt(0, 6.5, -18);
   }
 
+  private getMountedBike(): BicycleAgent | null {
+    if (!this.mountedBikeId) return null;
+    return this.bicycles.find((b) => b.id === this.mountedBikeId) ?? null;
+  }
+
+  private findNearestParkedBike(maxDist: number): BicycleAgent | null {
+    let best: BicycleAgent | null = null;
+    let bestD = maxDist;
+    for (const b of this.bicycles) {
+      const d = distance2D(this.playerX, this.playerZ, b.x, b.z);
+      if (d <= bestD) {
+        bestD = d;
+        best = b;
+      }
+    }
+    return best;
+  }
+
+  private findNearestInteractableState(): WorldInteractableState | null {
+    let nearest: WorldInteractableState | null = null;
+    let bestDist = Infinity;
+    for (const st of this.interactStates) {
+      if (st.completed) continue;
+      if (st.def.kind === 'supply_drop' && !this.carryingSupply) continue;
+      if (st.def.kind === 'supply_pickup' && this.carryingSupply) continue;
+      if (st.def.kind === 'exit_gate' && !this.canExitChapter()) continue;
+      const d = distance2D(this.playerX, this.playerZ, st.def.x, st.def.z);
+      if (d <= st.def.radius && d < bestDist) {
+        bestDist = d;
+        nearest = st;
+      }
+    }
+    return nearest;
+  }
+
   private stepSimulation(dt: number): void {
     this.elapsedSeconds += dt;
     if (this.statusBannerTimer > 0) {
@@ -621,6 +721,7 @@ export class GameEngine {
       this.disguiseTimer = Math.max(0, this.disguiseTimer - dt);
       if (this.disguiseTimer === 0) {
         this.playerRig.shirtMat.color.setHex(0xd9d4c7);
+        this.studentGltf?.bodyMaterials.forEach((m) => m.color.setHex(0xffffff));
       }
     }
 
@@ -630,8 +731,52 @@ export class GameEngine {
     this.camDistance = Math.max(6.2, Math.min(14.5, this.camDistance + inp.zoomDelta));
 
     const colliders = this.getSolidColliders();
+    const interactJustPressed = inp.interactHeld && !this.prevInteractHeld;
+    this.prevInteractHeld = inp.interactHeld;
 
-    // Handle vaulting over low barricades
+    // Quick-tap E to mount/dismount bicycle when not overlapping a station interactable
+    const nearStation = this.findNearestInteractableState();
+    if (interactJustPressed && !nearStation && this.vaultTimer <= 0) {
+      if (this.mountedBikeId) {
+        const bike = this.getMountedBike();
+        if (bike) {
+          const sideX = bike.x + Math.cos(bike.yaw) * 0.95;
+          const sideZ = bike.z - Math.sin(bike.yaw) * 0.95;
+          const dismountPos = resolveCircleCollisions(
+            sideX,
+            sideZ,
+            PLAYER_CONSTANTS.radius,
+            colliders,
+            { isTank: false, allowVaultBypass: false },
+          );
+          this.playerX = dismountPos.x;
+          this.playerZ = dismountPos.z;
+          bike.rig.basketSupply.visible = false;
+        }
+        this.mountedBikeId = null;
+        this.playerRig.carryPack.visible = this.carryingSupply;
+        this.showBanner('已下车（蹲下可混入人群隐蔽）', 1.8);
+      } else {
+        const nearbyBike = this.findNearestParkedBike(BIKE_CONSTANTS.mountRadius);
+        if (nearbyBike) {
+          this.mountedBikeId = nearbyBike.id;
+          this.input.resetCrouch();
+          this.playerX = nearbyBike.x;
+          this.playerZ = nearbyBike.z;
+          this.playerYaw = nearbyBike.yaw;
+          this.playerRig.carryPack.visible = false;
+          nearbyBike.rig.basketSupply.visible = this.carryingSupply;
+          this.sound.playBikeBell();
+          this.showBanner('已骑上自行车！高速躲避追击，按 E 随时下车', 2.4);
+        }
+      }
+    }
+
+    const activeBike = this.getMountedBike();
+    const ridingBike = activeBike !== null;
+    const effectiveCrouch = ridingBike ? false : inp.crouch;
+
+    // Handle vaulting over low barricades (on foot only)
     if (this.vaultTimer > 0) {
       this.vaultTimer = Math.max(0, this.vaultTimer - dt);
       const t = 1 - this.vaultTimer / PLAYER_CONSTANTS.vaultDuration;
@@ -640,7 +785,7 @@ export class GameEngine {
       this.playerRig.group.position.set(this.playerX, Math.sin(t * Math.PI) * 1.15, this.playerZ);
       this.playerSpeed = 7.5;
     } else {
-      if (inp.vaultPressed && this.stamina >= 12) {
+      if (!ridingBike && inp.vaultPressed && this.stamina >= 12) {
         const bar = findNearestVaultableBarricade(
           this.playerX,
           this.playerZ,
@@ -677,11 +822,12 @@ export class GameEngine {
       );
       this.gasIntensity += ((inGas ? 1 : 0) - this.gasIntensity) * Math.min(1, dt * 4);
       if (inGas) {
-        const dmgRate = inp.crouch ? ENEMY_CONSTANTS.gasDamagePerSec * 0.65 : ENEMY_CONSTANTS.gasDamagePerSec;
+        let dmgRate = effectiveCrouch ? ENEMY_CONSTANTS.gasDamagePerSec * 0.65 : ENEMY_CONSTANTS.gasDamagePerSec;
+        if (ridingBike) dmgRate *= BIKE_CONSTANTS.damageReduction;
         this.applyPlayerDamage(dmgRate * dt, false);
       }
 
-      // Camera-relative ground movement
+      // Camera-relative ground movement (on foot or riding bicycle)
       const forwardX = -Math.sin(this.camYaw);
       const forwardZ = -Math.cos(this.camYaw);
       const rightX = Math.cos(this.camYaw);
@@ -690,9 +836,10 @@ export class GameEngine {
       let wishZ = forwardZ * inp.moveY + rightZ * inp.moveX;
       const wishMag = Math.hypot(wishX, wishZ);
 
-      const sprinting = inp.sprint && !inp.crouch && wishMag > 0.15 && this.stamina > 2;
+      const sprinting = inp.sprint && !effectiveCrouch && wishMag > 0.15 && this.stamina > 2;
       if (sprinting) {
-        this.stamina = Math.max(0, this.stamina - PLAYER_CONSTANTS.staminaDrainPerSec * dt);
+        const drain = ridingBike ? BIKE_CONSTANTS.staminaDrainPerSec : PLAYER_CONSTANTS.staminaDrainPerSec;
+        this.stamina = Math.max(0, this.stamina - drain * dt);
       } else {
         this.stamina = Math.min(
           PLAYER_CONSTANTS.maxStamina,
@@ -700,21 +847,30 @@ export class GameEngine {
         );
       }
 
-      let maxSpd = inp.crouch
-        ? PLAYER_CONSTANTS.crouchSpeed
-        : sprinting
-          ? PLAYER_CONSTANTS.sprintSpeed
-          : PLAYER_CONSTANTS.walkSpeed;
-      if (this.carryingSupply) maxSpd *= PLAYER_CONSTANTS.carryMultiplier;
-      if (inGas) maxSpd *= PLAYER_CONSTANTS.tearGasMultiplier;
+      let maxSpd: number = ridingBike
+        ? sprinting
+          ? BIKE_CONSTANTS.sprintSpeed
+          : BIKE_CONSTANTS.cruiseSpeed
+        : effectiveCrouch
+          ? PLAYER_CONSTANTS.crouchSpeed
+          : sprinting
+            ? PLAYER_CONSTANTS.sprintSpeed
+            : PLAYER_CONSTANTS.walkSpeed;
+      if (this.carryingSupply) {
+        maxSpd *= ridingBike ? BIKE_CONSTANTS.carryMultiplier : PLAYER_CONSTANTS.carryMultiplier;
+      }
+      if (inGas) {
+        maxSpd *= ridingBike ? BIKE_CONSTANTS.tearGasMultiplier : PLAYER_CONSTANTS.tearGasMultiplier;
+      }
 
       if (wishMag > 0.05) {
         wishX /= wishMag;
         wishZ /= wishMag;
+        const moveRadius = ridingBike ? BIKE_CONSTANTS.radius : PLAYER_CONSTANTS.radius;
         const next = resolveCircleCollisions(
           this.playerX + wishX * maxSpd * dt,
           this.playerZ + wishZ * maxSpd * dt,
-          PLAYER_CONSTANTS.radius,
+          moveRadius,
           colliders,
           { isTank: false, allowVaultBypass: false },
         );
@@ -724,18 +880,45 @@ export class GameEngine {
         let diff = targetYaw - this.playerYaw;
         while (diff > Math.PI) diff -= Math.PI * 2;
         while (diff < -Math.PI) diff += Math.PI * 2;
-        this.playerYaw += diff * Math.min(1, dt * 11);
+        this.playerYaw += diff * Math.min(1, dt * (ridingBike ? 8.5 : 11));
         this.playerSpeed = maxSpd * Math.min(1, wishMag);
-        this.sound.playFootstep(sprinting, inp.crouch);
+        if (!ridingBike) this.sound.playFootstep(sprinting, effectiveCrouch);
       } else {
-        this.playerSpeed *= 0.72;
+        this.playerSpeed *= ridingBike ? 0.88 : 0.72;
       }
 
-      this.playerRig.group.position.set(this.playerX, 0, this.playerZ);
-      this.playerRig.group.rotation.y = this.playerYaw;
+      if (activeBike) {
+        activeBike.x = this.playerX;
+        activeBike.z = this.playerZ;
+        activeBike.yaw = this.playerYaw;
+        activeBike.wheelAngle -= (this.playerSpeed * dt) / BIKE_CONSTANTS.wheelRadius;
+        activeBike.rig.group.position.set(activeBike.x, 0, activeBike.z);
+        activeBike.rig.group.rotation.y = activeBike.yaw;
+        activeBike.rig.basketSupply.visible = this.carryingSupply;
+        for (const w of activeBike.rig.fallbackWheels) {
+          w.rotation.x = activeBike.wheelAngle;
+        }
+        this.playerRig.group.position.set(this.playerX, 0.32, this.playerZ);
+        this.playerRig.group.rotation.y = this.playerYaw;
+      } else {
+        this.playerRig.group.position.set(this.playerX, 0, this.playerZ);
+        this.playerRig.group.rotation.y = this.playerYaw;
+      }
     }
 
-    animateHuman(this.playerRig, this.playerSpeed, inp.crouch, this.simTime);
+    if (this.studentGltf) {
+      stepGltfHuman(
+        this.studentGltf,
+        dt,
+        this.playerSpeed,
+        effectiveCrouch,
+        ridingBike,
+        this.activeHoldId !== null,
+        this.vaultTimer > 0,
+      );
+    } else {
+      animateHuman(this.playerRig, ridingBike ? this.playerSpeed * 0.65 : this.playerSpeed, effectiveCrouch, this.simTime);
+    }
 
     // Check stealth zones
     const inUnderpass = SAFE_ZONES.some(
@@ -744,7 +927,7 @@ export class GameEngine {
     const inCrowd = SAFE_ZONES.some(
       (z) => z.kind === 'crowd' && distance2D(this.playerX, this.playerZ, z.x, z.z) <= z.radius,
     );
-    const inCrowdCrouched = inCrowd && inp.crouch;
+    const inCrowdCrouched = inCrowd && effectiveCrouch;
     const inHutong = isInHutong(this.playerX, this.playerZ);
 
     // Update interactable cooldowns and process hold action
@@ -894,12 +1077,23 @@ export class GameEngine {
       this.showBanner('台阶演讲完成 · 声势大幅提升，留意巡逻！', 2.8);
     } else if (def.kind === 'supply_pickup') {
       this.carryingSupply = true;
-      this.playerRig.carryPack.visible = true;
+      const bike = this.getMountedBike();
+      if (bike) {
+        bike.rig.basketSupply.visible = true;
+        this.playerRig.carryPack.visible = false;
+      } else {
+        this.playerRig.carryPack.visible = true;
+      }
       this.sound.playChime(true);
-      this.showBanner('已背上水与食物，护送至西南角学生营地（负重减速）', 3.0);
+      this.showBanner(
+        bike ? '物资已装上自行车后座！沿箭头送回西南角营地' : '已背上水与食物，护送至西南角学生营地（骑自行车更快）',
+        3.0,
+      );
     } else if (def.kind === 'supply_drop') {
       this.carryingSupply = false;
       this.playerRig.carryPack.visible = false;
+      const bike = this.getMountedBike();
+      if (bike) bike.rig.basketSupply.visible = false;
       this.suppliesDelivered++;
       this.momentum += 55;
       this.hp = Math.min(PLAYER_CONSTANTS.maxHp, this.hp + 15);
@@ -908,6 +1102,7 @@ export class GameEngine {
     } else if (def.kind === 'jacket_swap') {
       this.disguiseTimer = PLAYER_CONSTANTS.disguiseDurationSeconds;
       this.playerRig.shirtMat.color.setHex(0x4c5e56);
+      this.studentGltf?.bodyMaterials.forEach((m) => m.color.setHex(0x7c9689));
       this.wanted = applyWantedDelta(this.wanted, WANTED_CONSTANTS.jacketSwapHeatDelta);
       this.hp = Math.min(PLAYER_CONSTANTS.maxHp, this.hp + 25);
       st.cooldown = PLAYER_CONSTANTS.jacketCooldownSeconds;
@@ -1008,7 +1203,12 @@ export class GameEngine {
       }
       g.rig.group.position.set(g.x, 0, g.z);
       g.rig.group.rotation.y = g.yaw;
-      animateHuman(g.rig, mlen > 0.25 ? spd : 0, false, this.simTime);
+      const gSpeed = mlen > 0.25 ? spd : 0;
+      if (g.gltfCtrl) {
+        stepGltfHuman(g.gltfCtrl, dt, gSpeed, false, false, false, false);
+      } else {
+        animateHuman(g.rig, gSpeed, false, this.simTime);
+      }
       if (g.rig.headLightCone) {
         (g.rig.headLightCone.material as THREE.MeshBasicMaterial).color.setHex(
           g.alerted ? 0xe65b39 : g.role === 'baton' ? 0xd98438 : 0xf2d99a,
@@ -1018,7 +1218,8 @@ export class GameEngine {
       // Close contact interception
       if (!inUnderpass && dist < 1.18 && g.hitCooldown <= 0 && (this.wanted.level >= 1 || g.role === 'baton')) {
         g.hitCooldown = ENEMY_CONSTANTS.batonHitCooldown;
-        this.applyPlayerDamage(g.role === 'baton' ? ENEMY_CONSTANTS.batonDamage : 8, true);
+        const rawDmg = g.role === 'baton' ? ENEMY_CONSTANTS.batonDamage : 8;
+        this.applyPlayerDamage(this.mountedBikeId ? rawDmg * BIKE_CONSTANTS.damageReduction : rawDmg, true);
         if (this.wanted.level === 0) {
           this.wanted = applyWantedDelta(this.wanted, 1.05);
         }
@@ -1033,7 +1234,7 @@ export class GameEngine {
         this.playerX = push.x;
         this.playerZ = push.z;
         if (this.carryingSupply && g.role === 'baton') {
-          this.showBanner('遭到警棍兵拦截，注意利用胡同甩开！', 2.0);
+          this.showBanner('遭到警棍兵拦截，骑自行车或钻胡同甩开！', 2.0);
         }
       }
     }
@@ -1044,9 +1245,15 @@ export class GameEngine {
       const dz = apc.targetZ - apc.z;
       const d = Math.hypot(dx, dz);
       if (d > 1.2) {
-        apc.x += (dx / d) * ENEMY_CONSTANTS.apcSpeed * dt;
-        apc.z += (dz / d) * ENEMY_CONSTANTS.apcSpeed * dt;
+        const moveStep = ENEMY_CONSTANTS.apcSpeed * dt;
+        apc.x += (dx / d) * moveStep;
+        apc.z += (dz / d) * moveStep;
         apc.yaw = Math.atan2(-dx, -dz);
+        if (apc.gltfCtrl) {
+          for (const w of apc.gltfCtrl.wheels) {
+            w.rotation.x -= moveStep / 0.52;
+          }
+        }
       }
       apc.rig.group.position.set(apc.x, 0, apc.z);
       apc.rig.group.rotation.y = apc.yaw;
@@ -1115,6 +1322,7 @@ export class GameEngine {
         );
         tk.x = next.x;
         tk.z = next.z;
+        tk.gltfCtrl?.mixer?.update(dt);
       }
 
       // Crush any non-permanent barricades on contact
@@ -1156,6 +1364,9 @@ export class GameEngine {
       tk.rig.group.position.set(tk.x, 0, tk.z);
       tk.rig.group.rotation.y = tk.yaw;
       tk.rig.turret.rotation.y = tk.turretYaw - tk.yaw;
+      if (tk.gltfCtrl?.turretNode) {
+        tk.gltfCtrl.turretNode.rotation.y = tk.turretYaw - tk.yaw;
+      }
 
       // Telegraphed concussion warning ring (fair dodgeable pressure!)
       if (tk.activeWarning) {
@@ -1418,29 +1629,33 @@ export class GameEngine {
   }
 
   private buildPrompt(): HudPrompt | null {
-    let best: WorldInteractableState | null = null;
-    let bestDist = Infinity;
-    for (const st of this.interactStates) {
-      if (st.completed) continue;
-      if (st.def.kind === 'supply_drop' && !this.carryingSupply) continue;
-      if (st.def.kind === 'supply_pickup' && this.carryingSupply) continue;
-      if (st.def.kind === 'exit_gate' && !this.canExitChapter()) continue;
-      const d = distance2D(this.playerX, this.playerZ, st.def.x, st.def.z);
-      if (d <= st.def.radius && d < bestDist) {
-        bestDist = d;
-        best = st;
+    const best = this.findNearestInteractableState();
+    if (best) {
+      return {
+        id: best.def.id,
+        label: best.def.label,
+        actionLabel: best.cooldown > 0 ? `冷却中 (${Math.ceil(best.cooldown)}s)` : best.def.actionLabel,
+        kind: best.def.kind,
+        progress: this.activeHoldId === best.def.id ? Math.min(1, this.activeHoldProgress) : 0,
+        isRadical: best.def.kind === 'burn_barricade',
+        cooldownLeft: best.cooldown,
+      };
+    }
+    if (!this.mountedBikeId) {
+      const bike = this.findNearestParkedBike(BIKE_CONSTANTS.mountRadius);
+      if (bike) {
+        return {
+          id: bike.id,
+          label: '街边城市自行车',
+          actionLabel: '点击上车骑行',
+          kind: 'bicycle',
+          progress: 0,
+          isRadical: false,
+          cooldownLeft: 0,
+        };
       }
     }
-    if (!best) return null;
-    return {
-      id: best.def.id,
-      label: best.def.label,
-      actionLabel: best.cooldown > 0 ? `冷却中 (${Math.ceil(best.cooldown)}s)` : best.def.actionLabel,
-      kind: best.def.kind,
-      progress: this.activeHoldId === best.def.id ? Math.min(1, this.activeHoldProgress) : 0,
-      isRadical: best.def.kind === 'burn_barricade',
-      cooldownLeft: best.cooldown,
-    };
+    return null;
   }
 
   private buildMinimap(): MinimapEntity[] {
@@ -1451,6 +1666,11 @@ export class GameEngine {
       if (z.kind === 'underpass') items.push({ x: z.x, z: z.z, kind: 'underpass' });
       else if (z.kind === 'crowd') items.push({ x: z.x, z: z.z, kind: 'crowd' });
       else if (z.kind === 'camp') items.push({ x: z.x, z: z.z, kind: 'camp' });
+    }
+    for (const bike of this.bicycles) {
+      if (bike.id !== this.mountedBikeId) {
+        items.push({ x: bike.x, z: bike.z, kind: 'bicycle' });
+      }
     }
     for (const st of this.interactStates) {
       if (st.completed) continue;
@@ -1522,7 +1742,9 @@ export class GameEngine {
         return {
           tutorialHint: {
             step: '护送中',
-            text: '正背负补给（移速降低）。避开瓦斯与警棍兵，沿箭头送回广场西南角学生营地。',
+            text: this.mountedBikeId
+              ? '物资已装在自行车后座！高速穿行避开瓦斯与警棍兵，送回西南角学生营地。'
+              : '正背负补给（移速降低）。小地图青色点为自行车，骑车可高速运送并减伤！',
           },
           waypoint: mkWp(-16.8, 12.2, '学生营地物资站'),
         };
@@ -1532,7 +1754,9 @@ export class GameEngine {
         return {
           tutorialHint: {
             step: `引导 ${this.suppliesDelivered + 1}/3`,
-            text: '前往胡同市民补给点搬运水与食物；若被通缉追击，可在胡同内院换市民外套立刻降 1 级。',
+            text: this.mountedBikeId
+              ? '正在骑行！直奔胡同补给点装上物资，路上按 E 可随时下车混入人群或换衣降星。'
+              : '出生点旁停着一辆自行车（小地图青色点），靠近按 E 上车即可高速躲避警棍兵与瓦斯！',
           },
           waypoint: mkWp(nextSupply.def.x, nextSupply.def.z, nextSupply.def.label),
         };
@@ -1555,7 +1779,7 @@ export class GameEngine {
       return {
         tutorialHint: {
           step: '生存引导',
-          text: '坦克无法进入两侧胡同窄巷！留意地面预警圈并及时退入胡同或地下通道，撑过倒计时即可通关。',
+          text: '坦克无法进入两侧胡同窄巷！可骑附近自行车冲入胡同或地下通道，撑过倒计时即可通关。',
         },
         waypoint: mkWp(target.x, target.z, target.label),
       };
@@ -1609,8 +1833,9 @@ export class GameEngine {
       targetMomentum: this.chapter.targetMomentum,
       elapsedSeconds: this.elapsedSeconds,
       survivalRemaining: this.survivalRemaining,
-      isCrouching: this.input.isCrouchToggled(),
-      isHiddenInCrowd: inCrowd && this.input.isCrouchToggled(),
+      isCrouching: !this.mountedBikeId && this.input.isCrouchToggled(),
+      isRidingBike: this.mountedBikeId !== null,
+      isHiddenInCrowd: !this.mountedBikeId && inCrowd && this.input.isCrouchToggled(),
       isInUnderpass: inUnderpass,
       isCarryingSupply: this.carryingSupply,
       isInTearGas: this.gasIntensity > 0.25,

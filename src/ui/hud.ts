@@ -206,6 +206,7 @@ export class HudController {
         </p>
         <div class="title-actions">
           <button id="btn-start-game" class="btn btn-primary">进入选中关卡</button>
+          <button id="btn-jump-ch2" class="btn btn-sm">Demo 直跳：第 2 关自行车物资</button>
           <button id="btn-unlock-all" class="btn btn-sm">Demo 直跳：第 3 关坦克突围</button>
         </div>
       </div>
@@ -213,7 +214,10 @@ export class HudController {
       <div class="chapter-strip">${cardsHtml}</div>
 
       <div class="title-footer">
-        <div>已解锁结局：${endingCount}/3 · 操控：WASD/左摇杆 · Shift 奔跑 · Space 翻越 · C 蹲下 · E 互动</div>
+        <div>
+          已解锁结局：${endingCount}/3 · 操控：WASD/左摇杆 · Shift 奔跑 · Space 翻越 · C 蹲下 · E 互动/上下车
+          <span style="opacity:0.65;margin-left:8px;">Bicycle by Poly by Google (CC BY 3.0, Poly Pizza)</span>
+        </div>
         <div class="footer-controls">
           <span>画质</span>
           <button class="btn btn-sm ${q === 'low' ? 'btn-active' : ''}" data-quality="low" id="btn-q-low">低</button>
@@ -244,8 +248,11 @@ export class HudController {
       this.engine.startChapter(this.selectedChapter);
     });
 
+    overlay.querySelector('#btn-jump-ch2')?.addEventListener('click', () => {
+      this.engine.startChapter('chapter-2');
+    });
+
     overlay.querySelector('#btn-unlock-all')?.addEventListener('click', () => {
-      // Friendly quick jump to Chapter 3 or show preview of all 3 chapters
       const next = CHAPTERS.find((c) => c.id === 'chapter-3');
       if (next) {
         this.engine.startChapter('chapter-3');
@@ -564,13 +571,24 @@ export class HudController {
 
     if (this.statusPills) {
       const pills: string[] = [];
+      if (snap.isRidingBike) pills.push('<span class="pill pill-stealth">骑行中 · 移速提升/减伤</span>');
       if (snap.isInUnderpass) pills.push('<span class="pill pill-stealth">地下通道 · 隐蔽</span>');
       else if (snap.isHiddenInCrowd) pills.push('<span class="pill pill-stealth">人群隐蔽中</span>');
       if (snap.disguiseActive) pills.push('<span class="pill pill-stealth">市民外套伪装</span>');
-      if (snap.isCarryingSupply) pills.push('<span class="pill pill-warn">搬运物资（减速）</span>');
+      if (snap.isCarryingSupply) pills.push(snap.isRidingBike ? '<span class="pill pill-warn">后座载有物资</span>' : '<span class="pill pill-warn">搬运物资（减速）</span>');
       if (snap.isInTearGas) pills.push('<span class="pill pill-danger">催泪瓦斯影响</span>');
       if (snap.isBlackout) pills.push('<span class="pill pill-danger">广场熄灯</span>');
       this.statusPills.innerHTML = pills.join('');
+    }
+
+    if (this.touchInteractBtn) {
+      if (snap.prompt?.kind === 'bicycle') {
+        this.touchInteractBtn.innerHTML = '上车<small>E</small>';
+      } else if (snap.isRidingBike && !snap.prompt) {
+        this.touchInteractBtn.innerHTML = '下车<small>E</small>';
+      } else {
+        this.touchInteractBtn.innerHTML = '互动<small>E</small>';
+      }
     }
 
     if (this.objList) {
@@ -704,6 +722,14 @@ export class HudController {
       } else if (it.kind === 'underpass') {
         ctx.fillStyle = '#6aa7e3';
         ctx.fillRect(px - 4, pz - 4, 8, 8);
+      } else if (it.kind === 'bicycle') {
+        ctx.fillStyle = '#5eead4';
+        ctx.beginPath();
+        ctx.arc(px, pz, 4.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#0f2f2b';
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
       } else if (it.kind === 'jacket') {
         ctx.fillStyle = '#5aa983';
         ctx.beginPath();
