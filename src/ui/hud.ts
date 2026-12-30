@@ -271,7 +271,7 @@ export class HudController {
       </div>
 
       <div class="minimal-meta">
-        <span>v1.6</span>
+        <span>v1.7</span>
         <button class="meta-link" id="btn-open-credits" type="button">署名</button>
       </div>
     `;
@@ -315,6 +315,8 @@ export class HudController {
         </div>
         <div class="credits-body">
           <p>本作品内容纯属虚构。</p>
+          <p>BGM: "Wuxia2 (Guzheng &amp; Pipa)" by PeriTune (peritune.com), CC BY 4.0.</p>
+          <p>BGM: "Ripples" &amp; "Shenyang" by Kevin MacLeod (incompetech.com), CC BY 4.0.</p>
           <p>Bicycle, Bus &amp; Bullhorn models by Poly by Google, licensed under CC BY 3.0 (poly.pizza).</p>
           <p>HDRI &amp; PBR textures by Poly Haven (CC0).</p>
           <p>Characters, props &amp; vehicles by Quaternius &amp; Kenney (CC0).</p>

@@ -8,6 +8,12 @@ const AUDIO_URLS = {
   woodStep: './audio/wood_step.mp3',
 } as const;
 
+const BGM_PLAYLIST = [
+  './audio/bgm_1.mp3',
+  './audio/bgm_2.mp3',
+  './audio/bgm_3.mp3',
+] as const;
+
 type SfxKey = keyof typeof AUDIO_URLS;
 
 export class SoundEngine {
@@ -25,6 +31,11 @@ export class SoundEngine {
   private buffers = new Map<SfxKey, AudioBuffer>();
   private loadingStarted = false;
 
+  // Streaming HTML5 Audio playlist (saves ~100MB decoded PCM RAM on mobile vs AudioBuffer)
+  private bgmEl: HTMLAudioElement | null = null;
+  private bgmIndex = 0;
+  private bgmErrorStreak = 0;
+
   private muted = false;
   private sfxVolume = 0.85;
   private ambienceVolume = 0.65;
@@ -38,7 +49,45 @@ export class SoundEngine {
     this.ambienceVolume = initialAmbienceVol;
   }
 
+  private getBgmTargetVolume(): number {
+    return this.muted ? 0 : Math.max(0, Math.min(1, this.ambienceVolume * 0.42));
+  }
+
+  private ensureBgmStarted(): void {
+    if (typeof Audio === 'undefined') return;
+    if (!this.bgmEl) {
+      const el = new Audio(BGM_PLAYLIST[this.bgmIndex]);
+      el.preload = 'none';
+      el.volume = this.getBgmTargetVolume();
+      el.addEventListener('ended', () => {
+        this.bgmErrorStreak = 0;
+        this.bgmIndex = (this.bgmIndex + 1) % BGM_PLAYLIST.length;
+        if (!this.bgmEl) return;
+        this.bgmEl.src = BGM_PLAYLIST[this.bgmIndex];
+        this.bgmEl.volume = this.getBgmTargetVolume();
+        if (!this.muted) {
+          void this.bgmEl.play().catch(() => {});
+        }
+      });
+      el.addEventListener('error', () => {
+        this.bgmErrorStreak += 1;
+        if (this.bgmErrorStreak >= BGM_PLAYLIST.length || !this.bgmEl) return;
+        this.bgmIndex = (this.bgmIndex + 1) % BGM_PLAYLIST.length;
+        this.bgmEl.src = BGM_PLAYLIST[this.bgmIndex];
+        if (!this.muted) {
+          void this.bgmEl.play().catch(() => {});
+        }
+      });
+      this.bgmEl = el;
+    }
+    this.bgmEl.volume = this.getBgmTargetVolume();
+    if (!this.muted && this.bgmEl.paused) {
+      void this.bgmEl.play().catch(() => {});
+    }
+  }
+
   public unlock(): void {
+    this.ensureBgmStarted();
     if (this.unlocked) {
       if (this.ctx?.state === 'suspended') {
         void this.ctx.resume();
@@ -89,7 +138,7 @@ export class SoundEngine {
       this.engineOsc.start();
       this.engineSubOsc.start();
 
-      // Shared filtered pink-ish noise buffer for wind, footsteps, crowd murmur & tear-gas hiss
+      // Shared filtered pink-ish noise buffer for footsteps, close crowd murmur & tear-gas hiss
       const bufSize = this.ctx.sampleRate * 2;
       this.noiseBuf = this.ctx.createBuffer(1, bufSize, this.ctx.sampleRate);
       const out = this.noiseBuf.getChannelData(0);
@@ -100,22 +149,7 @@ export class SoundEngine {
         out[i] = last * 1.65;
       }
 
-      // Layer 1: distant urban breeze
-      const windSrc = this.ctx.createBufferSource();
-      windSrc.buffer = this.noiseBuf;
-      windSrc.loop = true;
-      const windBand = this.ctx.createBiquadFilter();
-      windBand.type = 'bandpass';
-      windBand.frequency.value = 280;
-      windBand.Q.value = 0.65;
-      const windGain = this.ctx.createGain();
-      windGain.gain.value = 0.1;
-      windSrc.connect(windBand);
-      windBand.connect(windGain);
-      windGain.connect(this.ambientBusGain);
-      windSrc.start();
-
-      // Layer 2: distant crowd murmur (modulates with proximity to crowd zones)
+      // Layer 1: close crowd murmur only (zero constant white-noise wind hiss)
       const crowdSrc = this.ctx.createBufferSource();
       crowdSrc.buffer = this.noiseBuf;
       crowdSrc.loop = true;
@@ -124,13 +158,13 @@ export class SoundEngine {
       crowdBand.frequency.value = 620;
       crowdBand.Q.value = 1.1;
       this.crowdGain = this.ctx.createGain();
-      this.crowdGain.gain.value = 0.015;
+      this.crowdGain.gain.value = 0;
       crowdSrc.connect(crowdBand);
       crowdBand.connect(this.crowdGain);
       this.crowdGain.connect(this.ambientBusGain);
       crowdSrc.start();
 
-      // Layer 3: tear-gas hiss (modulates with gasIntensity)
+      // Layer 2: tear-gas hiss (modulates with gasIntensity)
       const gasSrc = this.ctx.createBufferSource();
       gasSrc.buffer = this.noiseBuf;
       gasSrc.loop = true;
@@ -188,6 +222,14 @@ export class SoundEngine {
     if (this.masterGain && this.ctx) {
       this.masterGain.gain.setTargetAtTime(muted ? 0 : 0.82, this.ctx.currentTime, 0.04);
     }
+    if (this.bgmEl) {
+      this.bgmEl.volume = this.getBgmTargetVolume();
+      if (muted) {
+        this.bgmEl.pause();
+      } else if (this.bgmEl.paused) {
+        void this.bgmEl.play().catch(() => {});
+      }
+    }
   }
 
   public setVolumes(sfxVolume: number, ambienceVolume: number): void {
@@ -198,6 +240,9 @@ export class SoundEngine {
     }
     if (this.ambientBusGain && this.ctx) {
       this.ambientBusGain.gain.setTargetAtTime(this.ambienceVolume, this.ctx.currentTime, 0.04);
+    }
+    if (this.bgmEl) {
+      this.bgmEl.volume = this.getBgmTargetVolume();
     }
   }
 
@@ -220,7 +265,7 @@ export class SoundEngine {
   public updateAmbience(crowdIntensity: number, gasIntensity: number): void {
     if (!this.ctx) return;
     if (this.crowdGain) {
-      this.crowdGain.gain.setTargetAtTime(0.015 + crowdIntensity * 0.11, this.ctx.currentTime, 0.25);
+      this.crowdGain.gain.setTargetAtTime(crowdIntensity * 0.055, this.ctx.currentTime, 0.25);
     }
     if (this.gasGain) {
       this.gasGain.gain.setTargetAtTime(gasIntensity * 0.12, this.ctx.currentTime, 0.18);
@@ -416,6 +461,11 @@ export class SoundEngine {
 
   public dispose(): void {
     try {
+      if (this.bgmEl) {
+        this.bgmEl.pause();
+        this.bgmEl.removeAttribute('src');
+        this.bgmEl = null;
+      }
       this.engineOsc?.stop();
       this.engineSubOsc?.stop();
       void this.ctx?.close();
