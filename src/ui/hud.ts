@@ -271,7 +271,7 @@ export class HudController {
       </div>
 
       <div class="minimal-meta">
-        <span>v1.8</span>
+        <span>v1.9</span>
         <button class="meta-link" id="btn-open-credits" type="button">署名</button>
       </div>
     `;

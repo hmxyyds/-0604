@@ -149,6 +149,7 @@ export function createWetRoadPuddles(
 
   reflector.rotation.x = -Math.PI / 2;
   reflector.position.set(0, 0.036, 2);
+  reflector.renderOrder = 3;
 
   const mat = reflector.material as THREE.ShaderMaterial;
   mat.transparent = true;
