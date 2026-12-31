@@ -1,0 +1,33 @@
+{
+  "enabled": true,
+  "version": 1,
+  "preset": "fast",
+  "backend": "OPTIX (Tesla T4)",
+  "generatedAt": "2026-12-31T10:56:44Z",
+  "maps": {
+    "coreAo": {
+      "file": "core_ground_ao.webp",
+      "minX": -78,
+      "maxX": 78,
+      "minZ": -48,
+      "maxZ": 58,
+      "yOffset": 0.031
+    },
+    "coreGi": {
+      "file": "core_ground_gi.webp",
+      "minX": -78,
+      "maxX": 78,
+      "minZ": -48,
+      "maxZ": 58,
+      "yOffset": 0.032
+    },
+    "openWorldAo": {
+      "file": "openworld_ground_ao.webp",
+      "minX": -152,
+      "maxX": 152,
+      "minZ": -46,
+      "maxZ": 154,
+      "yOffset": -0.008
+    }
+  }
+}
