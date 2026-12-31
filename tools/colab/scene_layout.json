@@ -1,0 +1,1034 @@
+{
+  "schemaVersion": 1,
+  "coordinateSystem": {
+    "source": "three_js_y_up_meters",
+    "blenderMapping": "blender_xyz = (three_x, -three_z, three_y)",
+    "groundUvNote": "Top-down image row 0 = North (minZ), col 0 = West (minX)"
+  },
+  "bakeRegions": {
+    "core": {
+      "minX": -78,
+      "maxX": 78,
+      "minZ": -48,
+      "maxZ": 58,
+      "aoResolution": 2048,
+      "giResolution": 1024,
+      "aoDistance": 6.5,
+      "yOffsetAo": 0.031,
+      "yOffsetGi": 0.032
+    },
+    "openWorld": {
+      "minX": -152,
+      "maxX": 152,
+      "minZ": -46,
+      "maxZ": 154,
+      "aoResolution": 2048,
+      "aoDistance": 8.5,
+      "yOffsetAo": -0.008
+    }
+  },
+  "lightingPresets": {
+    "morning": {
+      "sunOffset": [
+        52,
+        42,
+        34
+      ],
+      "hdri": "public/cinema/hdri/morning.hdr",
+      "sunStrength": 3.4
+    },
+    "dusk": {
+      "sunOffset": [
+        -58,
+        19,
+        -16
+      ],
+      "hdri": "public/cinema/hdri/dusk.hdr",
+      "sunStrength": 2.2
+    },
+    "night": {
+      "sunOffset": [
+        25,
+        48,
+        22
+      ],
+      "hdri": "public/cinema/hdri/night.hdr",
+      "sunStrength": 0.8
+    }
+  },
+  "roadBounds": {
+    "minZ": -31,
+    "maxZ": -13,
+    "centerZ": -22,
+    "westEntryX": -68,
+    "eastEntryX": 68
+  },
+  "lampPositions": [
+    {
+      "x": -60,
+      "z": -32.2
+    },
+    {
+      "x": -60,
+      "z": -12.2
+    },
+    {
+      "x": -40,
+      "z": -32.2
+    },
+    {
+      "x": -40,
+      "z": -12.2
+    },
+    {
+      "x": -20,
+      "z": -32.2
+    },
+    {
+      "x": -20,
+      "z": -12.2
+    },
+    {
+      "x": 0,
+      "z": -32.2
+    },
+    {
+      "x": 0,
+      "z": -12.2
+    },
+    {
+      "x": 20,
+      "z": -32.2
+    },
+    {
+      "x": 20,
+      "z": -12.2
+    },
+    {
+      "x": 40,
+      "z": -32.2
+    },
+    {
+      "x": 40,
+      "z": -12.2
+    },
+    {
+      "x": 60,
+      "z": -32.2
+    },
+    {
+      "x": 60,
+      "z": -12.2
+    },
+    {
+      "x": -34.8,
+      "z": 2
+    },
+    {
+      "x": 34.8,
+      "z": 2
+    },
+    {
+      "x": -34.8,
+      "z": 18
+    },
+    {
+      "x": 34.8,
+      "z": 18
+    },
+    {
+      "x": -34.8,
+      "z": 34
+    },
+    {
+      "x": 34.8,
+      "z": 34
+    }
+  ],
+  "treeCoords": [
+    {
+      "x": -64,
+      "z": -34.2
+    },
+    {
+      "x": -54,
+      "z": -34.2
+    },
+    {
+      "x": -44,
+      "z": -34.2
+    },
+    {
+      "x": 44,
+      "z": -34.2
+    },
+    {
+      "x": 54,
+      "z": -34.2
+    },
+    {
+      "x": 64,
+      "z": -34.2
+    },
+    {
+      "x": -34,
+      "z": 42
+    },
+    {
+      "x": -28,
+      "z": 42
+    },
+    {
+      "x": 28,
+      "z": 42
+    },
+    {
+      "x": 34,
+      "z": 42
+    }
+  ],
+  "underpasses": [
+    {
+      "id": "underpass-west",
+      "x": -31,
+      "z": 32
+    },
+    {
+      "id": "underpass-east",
+      "x": 31,
+      "z": 32
+    }
+  ],
+  "coreColliders": [
+    {
+      "id": "wall-west",
+      "minX": -76,
+      "maxX": -22,
+      "minZ": -44,
+      "maxZ": -36.5,
+      "height": 9,
+      "kind": "city_wall"
+    },
+    {
+      "id": "wall-east",
+      "minX": 22,
+      "maxX": 76,
+      "minZ": -44,
+      "maxZ": -36.5,
+      "height": 9,
+      "kind": "city_wall"
+    },
+    {
+      "id": "gatehouse",
+      "minX": -22,
+      "maxX": 22,
+      "minZ": -46,
+      "maxZ": -36,
+      "height": 15,
+      "kind": "gatehouse"
+    },
+    {
+      "id": "gate-railing",
+      "minX": -18,
+      "maxX": 18,
+      "minZ": -33.15,
+      "maxZ": -32.65,
+      "height": 0.95,
+      "kind": "railing"
+    },
+    {
+      "id": "huabiao-west",
+      "minX": -14.3,
+      "maxX": -12.7,
+      "minZ": -33.3,
+      "maxZ": -31.7,
+      "height": 7.6,
+      "kind": "prop"
+    },
+    {
+      "id": "huabiao-east",
+      "minX": 12.7,
+      "maxX": 14.3,
+      "minZ": -33.3,
+      "maxZ": -31.7,
+      "height": 7.6,
+      "kind": "prop"
+    },
+    {
+      "id": "poster-wall-west",
+      "minX": -32.2,
+      "maxX": -25.8,
+      "minZ": -36.5,
+      "maxZ": -35.9,
+      "height": 2.8,
+      "kind": "prop"
+    },
+    {
+      "id": "poster-wall-east",
+      "minX": 25.8,
+      "maxX": 32.2,
+      "minZ": -36.5,
+      "maxZ": -35.9,
+      "height": 2.8,
+      "kind": "prop"
+    },
+    {
+      "id": "flagpole-base",
+      "minX": -0.9,
+      "maxX": 0.9,
+      "minZ": -9.4,
+      "maxZ": -7.6,
+      "height": 18.5,
+      "kind": "prop"
+    },
+    {
+      "id": "memorial-hall",
+      "minX": -26.5,
+      "maxX": 26.5,
+      "minZ": 41.2,
+      "maxZ": 55.2,
+      "height": 11,
+      "kind": "memorial_hall"
+    },
+    {
+      "id": "monument-core",
+      "minX": -5.8,
+      "maxX": 5.8,
+      "minZ": 11,
+      "maxZ": 22.6,
+      "height": 22,
+      "kind": "monument"
+    },
+    {
+      "id": "tent-a",
+      "minX": -22.85,
+      "maxX": -20.15,
+      "minZ": 9.65,
+      "maxZ": 14.15,
+      "height": 2.2,
+      "kind": "camp_tent"
+    },
+    {
+      "id": "tent-b",
+      "minX": -20.45,
+      "maxX": -17.75,
+      "minZ": 14.65,
+      "maxZ": 19.15,
+      "height": 2.2,
+      "kind": "camp_tent"
+    },
+    {
+      "id": "bench-nw",
+      "minX": -29.36,
+      "maxX": -28.64,
+      "minZ": 13.08,
+      "maxZ": 14.92,
+      "height": 0.86,
+      "kind": "prop"
+    },
+    {
+      "id": "bench-sw",
+      "minX": -29.36,
+      "maxX": -28.64,
+      "minZ": 21.08,
+      "maxZ": 22.92,
+      "height": 0.86,
+      "kind": "prop"
+    },
+    {
+      "id": "bench-ne",
+      "minX": 28.64,
+      "maxX": 29.36,
+      "minZ": 13.08,
+      "maxZ": 14.92,
+      "height": 0.86,
+      "kind": "prop"
+    },
+    {
+      "id": "bench-se",
+      "minX": 28.64,
+      "maxX": 29.36,
+      "minZ": 21.08,
+      "maxZ": 22.92,
+      "height": 0.86,
+      "kind": "prop"
+    },
+    {
+      "id": "trash-nw",
+      "minX": -34.3,
+      "maxX": -33.7,
+      "minZ": -11.22,
+      "maxZ": -10.78,
+      "height": 0.78,
+      "kind": "prop"
+    },
+    {
+      "id": "trash-ne",
+      "minX": 33.7,
+      "maxX": 34.3,
+      "minZ": -11.22,
+      "maxZ": -10.78,
+      "height": 0.78,
+      "kind": "prop"
+    },
+    {
+      "id": "trash-sw",
+      "minX": -24.3,
+      "maxX": -23.7,
+      "minZ": 31.78,
+      "maxZ": 32.22,
+      "height": 0.78,
+      "kind": "prop"
+    },
+    {
+      "id": "trash-se",
+      "minX": 23.7,
+      "maxX": 24.3,
+      "minZ": 31.78,
+      "maxZ": 32.22,
+      "height": 0.78,
+      "kind": "prop"
+    },
+    {
+      "id": "parked-bus",
+      "minX": -63,
+      "maxX": -53,
+      "minZ": -30.8,
+      "maxZ": -27.6,
+      "height": 3.1,
+      "kind": "prop"
+    },
+    {
+      "id": "parked-truck",
+      "minX": 54.75,
+      "maxX": 61.25,
+      "minZ": -30.65,
+      "maxZ": -27.75,
+      "height": 3.03,
+      "kind": "prop"
+    },
+    {
+      "id": "underpass-w-l",
+      "minX": -32.78,
+      "maxX": -32.32,
+      "minZ": 30.4,
+      "maxZ": 35.6,
+      "height": 2.9,
+      "kind": "underpass_wall"
+    },
+    {
+      "id": "underpass-w-r",
+      "minX": -29.68,
+      "maxX": -29.22,
+      "minZ": 30.4,
+      "maxZ": 35.6,
+      "height": 2.9,
+      "kind": "underpass_wall"
+    },
+    {
+      "id": "underpass-w-b",
+      "minX": -32.78,
+      "maxX": -29.22,
+      "minZ": 35.22,
+      "maxZ": 35.68,
+      "height": 2.9,
+      "kind": "underpass_wall"
+    },
+    {
+      "id": "underpass-e-l",
+      "minX": 29.22,
+      "maxX": 29.68,
+      "minZ": 30.4,
+      "maxZ": 35.6,
+      "height": 2.9,
+      "kind": "underpass_wall"
+    },
+    {
+      "id": "underpass-e-r",
+      "minX": 32.32,
+      "maxX": 32.78,
+      "minZ": 30.4,
+      "maxZ": 35.6,
+      "height": 2.9,
+      "kind": "underpass_wall"
+    },
+    {
+      "id": "underpass-e-b",
+      "minX": 29.22,
+      "maxX": 32.78,
+      "minZ": 35.22,
+      "maxZ": 35.68,
+      "height": 2.9,
+      "kind": "underpass_wall"
+    },
+    {
+      "id": "lamp-0",
+      "minX": -60.3,
+      "maxX": -59.7,
+      "minZ": -32.5,
+      "maxZ": -31.900000000000002,
+      "height": 7.5,
+      "kind": "prop"
+    },
+    {
+      "id": "lamp-1",
+      "minX": -60.3,
+      "maxX": -59.7,
+      "minZ": -12.5,
+      "maxZ": -11.899999999999999,
+      "height": 7.5,
+      "kind": "prop"
+    },
+    {
+      "id": "lamp-2",
+      "minX": -40.3,
+      "maxX": -39.7,
+      "minZ": -32.5,
+      "maxZ": -31.900000000000002,
+      "height": 7.5,
+      "kind": "prop"
+    },
+    {
+      "id": "lamp-3",
+      "minX": -40.3,
+      "maxX": -39.7,
+      "minZ": -12.5,
+      "maxZ": -11.899999999999999,
+      "height": 7.5,
+      "kind": "prop"
+    },
+    {
+      "id": "lamp-4",
+      "minX": -20.3,
+      "maxX": -19.7,
+      "minZ": -32.5,
+      "maxZ": -31.900000000000002,
+      "height": 7.5,
+      "kind": "prop"
+    },
+    {
+      "id": "lamp-5",
+      "minX": -20.3,
+      "maxX": -19.7,
+      "minZ": -12.5,
+      "maxZ": -11.899999999999999,
+      "height": 7.5,
+      "kind": "prop"
+    },
+    {
+      "id": "lamp-6",
+      "minX": -0.3,
+      "maxX": 0.3,
+      "minZ": -32.5,
+      "maxZ": -31.900000000000002,
+      "height": 7.5,
+      "kind": "prop"
+    },
+    {
+      "id": "lamp-7",
+      "minX": -0.3,
+      "maxX": 0.3,
+      "minZ": -12.5,
+      "maxZ": -11.899999999999999,
+      "height": 7.5,
+      "kind": "prop"
+    },
+    {
+      "id": "lamp-8",
+      "minX": 19.7,
+      "maxX": 20.3,
+      "minZ": -32.5,
+      "maxZ": -31.900000000000002,
+      "height": 7.5,
+      "kind": "prop"
+    },
+    {
+      "id": "lamp-9",
+      "minX": 19.7,
+      "maxX": 20.3,
+      "minZ": -12.5,
+      "maxZ": -11.899999999999999,
+      "height": 7.5,
+      "kind": "prop"
+    },
+    {
+      "id": "lamp-10",
+      "minX": 39.7,
+      "maxX": 40.3,
+      "minZ": -32.5,
+      "maxZ": -31.900000000000002,
+      "height": 7.5,
+      "kind": "prop"
+    },
+    {
+      "id": "lamp-11",
+      "minX": 39.7,
+      "maxX": 40.3,
+      "minZ": -12.5,
+      "maxZ": -11.899999999999999,
+      "height": 7.5,
+      "kind": "prop"
+    },
+    {
+      "id": "lamp-12",
+      "minX": 59.7,
+      "maxX": 60.3,
+      "minZ": -32.5,
+      "maxZ": -31.900000000000002,
+      "height": 7.5,
+      "kind": "prop"
+    },
+    {
+      "id": "lamp-13",
+      "minX": 59.7,
+      "maxX": 60.3,
+      "minZ": -12.5,
+      "maxZ": -11.899999999999999,
+      "height": 7.5,
+      "kind": "prop"
+    },
+    {
+      "id": "lamp-14",
+      "minX": -35.099999999999994,
+      "maxX": -34.5,
+      "minZ": 1.7,
+      "maxZ": 2.3,
+      "height": 7.5,
+      "kind": "prop"
+    },
+    {
+      "id": "lamp-15",
+      "minX": 34.5,
+      "maxX": 35.099999999999994,
+      "minZ": 1.7,
+      "maxZ": 2.3,
+      "height": 7.5,
+      "kind": "prop"
+    },
+    {
+      "id": "lamp-16",
+      "minX": -35.099999999999994,
+      "maxX": -34.5,
+      "minZ": 17.7,
+      "maxZ": 18.3,
+      "height": 7.5,
+      "kind": "prop"
+    },
+    {
+      "id": "lamp-17",
+      "minX": 34.5,
+      "maxX": 35.099999999999994,
+      "minZ": 17.7,
+      "maxZ": 18.3,
+      "height": 7.5,
+      "kind": "prop"
+    },
+    {
+      "id": "lamp-18",
+      "minX": -35.099999999999994,
+      "maxX": -34.5,
+      "minZ": 33.7,
+      "maxZ": 34.3,
+      "height": 7.5,
+      "kind": "prop"
+    },
+    {
+      "id": "lamp-19",
+      "minX": 34.5,
+      "maxX": 35.099999999999994,
+      "minZ": 33.7,
+      "maxZ": 34.3,
+      "height": 7.5,
+      "kind": "prop"
+    },
+    {
+      "id": "tree-0",
+      "minX": -64.42,
+      "maxX": -63.58,
+      "minZ": -34.620000000000005,
+      "maxZ": -33.78,
+      "height": 6,
+      "kind": "prop"
+    },
+    {
+      "id": "tree-1",
+      "minX": -54.42,
+      "maxX": -53.58,
+      "minZ": -34.620000000000005,
+      "maxZ": -33.78,
+      "height": 6,
+      "kind": "prop"
+    },
+    {
+      "id": "tree-2",
+      "minX": -44.42,
+      "maxX": -43.58,
+      "minZ": -34.620000000000005,
+      "maxZ": -33.78,
+      "height": 6,
+      "kind": "prop"
+    },
+    {
+      "id": "tree-3",
+      "minX": 43.58,
+      "maxX": 44.42,
+      "minZ": -34.620000000000005,
+      "maxZ": -33.78,
+      "height": 6,
+      "kind": "prop"
+    },
+    {
+      "id": "tree-4",
+      "minX": 53.58,
+      "maxX": 54.42,
+      "minZ": -34.620000000000005,
+      "maxZ": -33.78,
+      "height": 6,
+      "kind": "prop"
+    },
+    {
+      "id": "tree-5",
+      "minX": 63.58,
+      "maxX": 64.42,
+      "minZ": -34.620000000000005,
+      "maxZ": -33.78,
+      "height": 6,
+      "kind": "prop"
+    },
+    {
+      "id": "tree-6",
+      "minX": -34.42,
+      "maxX": -33.58,
+      "minZ": 41.58,
+      "maxZ": 42.42,
+      "height": 6,
+      "kind": "prop"
+    },
+    {
+      "id": "tree-7",
+      "minX": -28.42,
+      "maxX": -27.58,
+      "minZ": 41.58,
+      "maxZ": 42.42,
+      "height": 6,
+      "kind": "prop"
+    },
+    {
+      "id": "tree-8",
+      "minX": 27.58,
+      "maxX": 28.42,
+      "minZ": 41.58,
+      "maxZ": 42.42,
+      "height": 6,
+      "kind": "prop"
+    },
+    {
+      "id": "tree-9",
+      "minX": 33.58,
+      "maxX": 34.42,
+      "minZ": 41.58,
+      "maxZ": 42.42,
+      "height": 6,
+      "kind": "prop"
+    },
+    {
+      "id": "wh-1",
+      "minX": -70,
+      "maxX": -56,
+      "minZ": -9,
+      "maxZ": 2,
+      "height": 6,
+      "kind": "hutong"
+    },
+    {
+      "id": "wh-2",
+      "minX": -52.5,
+      "maxX": -39,
+      "minZ": -9,
+      "maxZ": 2,
+      "height": 5.5,
+      "kind": "hutong"
+    },
+    {
+      "id": "wh-3",
+      "minX": -70,
+      "maxX": -58,
+      "minZ": 6,
+      "maxZ": 17,
+      "height": 6.2,
+      "kind": "hutong"
+    },
+    {
+      "id": "wh-4",
+      "minX": -52.5,
+      "maxX": -39,
+      "minZ": 6,
+      "maxZ": 14,
+      "height": 5.2,
+      "kind": "hutong"
+    },
+    {
+      "id": "wh-5",
+      "minX": -70,
+      "maxX": -56,
+      "minZ": 22,
+      "maxZ": 34,
+      "height": 5.8,
+      "kind": "hutong"
+    },
+    {
+      "id": "wh-6",
+      "minX": -51.5,
+      "maxX": -39,
+      "minZ": 25,
+      "maxZ": 38,
+      "height": 6.4,
+      "kind": "hutong"
+    },
+    {
+      "id": "eh-1",
+      "minX": 39,
+      "maxX": 52.5,
+      "minZ": -9,
+      "maxZ": 2,
+      "height": 5.6,
+      "kind": "hutong"
+    },
+    {
+      "id": "eh-2",
+      "minX": 56,
+      "maxX": 70,
+      "minZ": -9,
+      "maxZ": 2,
+      "height": 6.2,
+      "kind": "hutong"
+    },
+    {
+      "id": "eh-3",
+      "minX": 39,
+      "maxX": 52.5,
+      "minZ": 6,
+      "maxZ": 14,
+      "height": 5.4,
+      "kind": "hutong"
+    },
+    {
+      "id": "eh-4",
+      "minX": 58,
+      "maxX": 70,
+      "minZ": 6,
+      "maxZ": 17,
+      "height": 6,
+      "kind": "hutong"
+    },
+    {
+      "id": "eh-5",
+      "minX": 39,
+      "maxX": 51.5,
+      "minZ": 25,
+      "maxZ": 38,
+      "height": 6.1,
+      "kind": "hutong"
+    },
+    {
+      "id": "eh-6",
+      "minX": 56,
+      "maxX": 70,
+      "minZ": 22,
+      "maxZ": 34,
+      "height": 5.7,
+      "kind": "hutong"
+    }
+  ],
+  "openWorldExtras": [
+    {
+      "id": "ow-wall-far-w",
+      "minX": -152,
+      "maxX": -76,
+      "minZ": -44,
+      "maxZ": -36.5,
+      "height": 9,
+      "kind": "city_wall"
+    },
+    {
+      "id": "ow-wall-far-e",
+      "minX": 76,
+      "maxX": 152,
+      "minZ": -44,
+      "maxZ": -36.5,
+      "height": 9,
+      "kind": "city_wall"
+    },
+    {
+      "id": "ow-west-station",
+      "minX": -130,
+      "maxX": -98,
+      "minZ": -36.5,
+      "maxZ": -32.2,
+      "height": 6.8,
+      "kind": "hutong"
+    },
+    {
+      "id": "ow-east-station",
+      "minX": 98,
+      "maxX": 130,
+      "minZ": -36.5,
+      "maxZ": -32.2,
+      "height": 6.8,
+      "kind": "hutong"
+    },
+    {
+      "id": "ow-wh-1",
+      "minX": -102,
+      "maxX": -82,
+      "minZ": 0,
+      "maxZ": 16,
+      "height": 6.2,
+      "kind": "hutong"
+    },
+    {
+      "id": "ow-wh-2",
+      "minX": -134,
+      "maxX": -112,
+      "minZ": 0,
+      "maxZ": 18,
+      "height": 5.8,
+      "kind": "hutong"
+    },
+    {
+      "id": "ow-wh-3",
+      "minX": -102,
+      "maxX": -82,
+      "minZ": 28,
+      "maxZ": 46,
+      "height": 6.4,
+      "kind": "hutong"
+    },
+    {
+      "id": "ow-wh-4",
+      "minX": -134,
+      "maxX": -112,
+      "minZ": 32,
+      "maxZ": 50,
+      "height": 6,
+      "kind": "hutong"
+    },
+    {
+      "id": "ow-wh-5",
+      "minX": -102,
+      "maxX": -82,
+      "minZ": 62,
+      "maxZ": 82,
+      "height": 6.2,
+      "kind": "hutong"
+    },
+    {
+      "id": "ow-wh-6",
+      "minX": -134,
+      "maxX": -112,
+      "minZ": 64,
+      "maxZ": 84,
+      "height": 5.6,
+      "kind": "hutong"
+    },
+    {
+      "id": "ow-eh-clinic",
+      "minX": 94,
+      "maxX": 122,
+      "minZ": 6,
+      "maxZ": 24,
+      "height": 9.2,
+      "kind": "memorial_hall"
+    },
+    {
+      "id": "ow-eh-wing",
+      "minX": 130,
+      "maxX": 144,
+      "minZ": 6,
+      "maxZ": 28,
+      "height": 7.4,
+      "kind": "hutong"
+    },
+    {
+      "id": "ow-eh-1",
+      "minX": 84,
+      "maxX": 102,
+      "minZ": 42,
+      "maxZ": 60,
+      "height": 6.2,
+      "kind": "hutong"
+    },
+    {
+      "id": "ow-eh-2",
+      "minX": 116,
+      "maxX": 136,
+      "minZ": 44,
+      "maxZ": 64,
+      "height": 6.6,
+      "kind": "hutong"
+    },
+    {
+      "id": "ow-eh-3",
+      "minX": 84,
+      "maxX": 104,
+      "minZ": 74,
+      "maxZ": 92,
+      "height": 5.8,
+      "kind": "hutong"
+    },
+    {
+      "id": "ow-eh-4",
+      "minX": 116,
+      "maxX": 136,
+      "minZ": 76,
+      "maxZ": 94,
+      "height": 6.2,
+      "kind": "hutong"
+    },
+    {
+      "id": "ow-ps-print",
+      "minX": -56,
+      "maxX": -32,
+      "minZ": 74,
+      "maxZ": 94,
+      "height": 7.5,
+      "kind": "hutong"
+    },
+    {
+      "id": "ow-ps-teahouse",
+      "minX": 32,
+      "maxX": 56,
+      "minZ": 74,
+      "maxZ": 94,
+      "height": 7.2,
+      "kind": "hutong"
+    },
+    {
+      "id": "ow-ps-apt-w",
+      "minX": -58,
+      "maxX": -32,
+      "minZ": 112,
+      "maxZ": 134,
+      "height": 10.2,
+      "kind": "hutong"
+    },
+    {
+      "id": "ow-ps-apt-e",
+      "minX": 32,
+      "maxX": 58,
+      "minZ": 112,
+      "maxZ": 134,
+      "height": 10.2,
+      "kind": "hutong"
+    },
+    {
+      "id": "ow-ps-gate",
+      "minX": -18,
+      "maxX": 18,
+      "minZ": 140,
+      "maxZ": 148,
+      "height": 11.5,
+      "kind": "city_wall"
+    }
+  ]
+}

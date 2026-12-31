@@ -23,6 +23,7 @@ import { buildOpenWorldLayer } from './openWorldBuilder.ts';
 import { type CinemaHdriSet, ensureCinemaHdri, streamCinemaPack } from './cinemaAssets.ts';
 import { isSoftwareWebGL } from './cinemaPost.ts';
 import { createWetRoadPuddles } from './wetRoad.ts';
+import { attachBakedLightmaps } from './lightmapLoader.ts';
 import { isInViewCone, mergeStaticByMaterial } from './spatialOptimizer.ts';
 
 export interface WorldHandles {
@@ -168,6 +169,11 @@ export function buildWorld(
   const wetRoad = createWetRoadPuddles(root, renderer);
   const openWorldLayer = buildOpenWorldLayer(textures);
   scene.add(openWorldLayer.group);
+  const bakedLightmaps = attachBakedLightmaps({
+    coreRoot: root,
+    openWorldRoot: openWorldLayer.group,
+    maxAnisotropy: renderer?.capabilities.getMaxAnisotropy() ?? 4,
+  });
   let lastTod: TimeOfDay = 'morning';
   let lastBlackout = false;
   const pmrem = renderer ? new THREE.PMREMGenerator(renderer) : null;
@@ -1261,6 +1267,7 @@ export function buildWorld(
     lastTod = tod;
     lastBlackout = blackout;
     wetRoad.setTimeOfDay(tod, blackout);
+    bakedLightmaps.setTimeOfDay(tod, blackout);
     if (tod === 'morning') {
       const hdr = cinemaHdrs.morning;
       const bgTex = hdr ?? skyboxes.dawn;
@@ -1403,6 +1410,7 @@ export function buildWorld(
 
   const applyQuality = (tier: QualityTier) => {
     currentTier = tier;
+    bakedLightmaps.setQuality(tier);
     const enableShadows = tier !== 'low';
     envEnabled = tier !== 'low';
     if (!envEnabled) scene.environment = null;
